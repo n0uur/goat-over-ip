@@ -1,4 +1,4 @@
-# Goat over IP (`v0.1.0-alpha`)
+# Goat over IP
 
 > *Goat Summons over IP as a Service*
 
