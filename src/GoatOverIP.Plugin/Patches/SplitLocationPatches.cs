@@ -1,0 +1,127 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using GoatOverIP.Core.Net;
+using GoatOverIP.Core.Session;
+using GoatOverIP.Plugin.Runtime;
+using HarmonyLib;
+using Lamb.UI;
+using Lamb.UI.AltarMenu;
+using Lamb.UI.FollowerSelect;
+using Lamb.UI.SermonWheelOverlay;
+using UnityEngine;
+
+namespace GoatOverIP.Plugin.Patches
+{
+    [HarmonyPatch]
+    public static class SplitLocationPatches
+    {
+        private static CeremonySync Ceremonies =>
+            Plugin.Runtime != null && Plugin.Runtime.Session.IsActive && Plugin.Runtime.Session.Phase == ConnectionPhase.InGame
+                ? Plugin.Runtime.SplitLocationSync?.Ceremonies
+                : null;
+
+        // ---------------- DOORS AND TELEPORTERS ----------------
+
+        // The partner's avatar walking through a door must not move this player.
+        internal static bool LocalMayEnter(GameObject visitor)
+        {
+            if (Plugin.Runtime == null || !Plugin.Runtime.Session.IsActive || visitor == null) return true;
+            PlayerFarming player = visitor.GetComponentInParent<PlayerFarming>();
+            return player == null || !Plugin.Runtime.RemotePlayers.IsRemotePlayer(player);
+        }
+
+        [HarmonyPatch]
+        private static class PrivateDoorPatch
+        {
+            private static IEnumerable<MethodBase> TargetMethods()
+            {
+                foreach (Type type in new[]
+                {
+                    typeof(EnterBuilding), typeof(DLCOpenMountainMap), typeof(ChangeLocation), typeof(GraveyardDoor), typeof(NextBiome), typeof(YngyaBossDoor)
+                }) yield return AccessTools.DeclaredMethod(type, "OnTriggerEnter2D");
+            }
+
+            private static bool Prefix(Collider2D __0) => __0 == null || LocalMayEnter(__0.gameObject);
+        }
+
+        [HarmonyPatch]
+        private static class PrivateChainDoorPatch
+        {
+            private static IEnumerable<MethodBase> TargetMethods()
+            {
+                yield return AccessTools.DeclaredMethod(typeof(BaseChainDoor), "OnCollisionEnter2D");
+                yield return AccessTools.DeclaredMethod(typeof(DoorRoomChainDoor), "OnCollisionEnter2D");
+            }
+
+            private static bool Prefix(Collision2D __0) => __0 == null || LocalMayEnter(__0.gameObject);
+        }
+
+        // Remote avatar never triggers local Base Teleporter.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Interaction_BaseTeleporter), nameof(Interaction_BaseTeleporter.OnInteract))]
+        private static bool BaseTeleporter_OnInteract_Prefix(StateMachine state) => state == null || LocalMayEnter(state.gameObject);
+
+        // ---------------- TEMPLE CEREMONIES ----------------
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Interaction_TempleAltar), nameof(Interaction_TempleAltar.OnInteract))]
+        private static bool TempleAltar_OnInteract_Prefix(Interaction_TempleAltar __instance, StateMachine state) =>
+            Ceremonies?.BeforeAltar(__instance, state) ?? true;
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Interaction_TempleAltar), "DoSermon")]
+        private static bool DoSermon_Prefix() => !(Ceremonies?.Request(CeremonyKind.Sermon, UpgradeSystem.Type.Count) ?? false);
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Interaction_TempleAltar), nameof(Interaction_TempleAltar.PerformRitual))]
+        private static bool PerformRitual_Prefix(UpgradeSystem.Type RitualType) => !(Ceremonies?.Request(CeremonyKind.Ritual, RitualType) ?? false);
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(DoctrineController), "Play")]
+        private static bool Doctrine_Prefix() => !(Ceremonies?.Request(CeremonyKind.Doctrine, UpgradeSystem.Type.Count) ?? false);
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(DoctrineController), "PlayCrystalDoctrine")]
+        private static bool CrystalDoctrine_Prefix() => !(Ceremonies?.Request(CeremonyKind.CrystalDoctrine, UpgradeSystem.Type.Count) ?? false);
+
+        // Menus the host opens while performing for the client.
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(UIManager), nameof(UIManager.ShowAltarMenu))]
+        private static void ShowAltarMenu_Postfix(UIAltarMenuController __result) => Ceremonies?.OnAltarMenu(__result);
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(UIManager), nameof(UIManager.ShowPlayerUpgradeTree))]
+        private static void ShowPlayerUpgradeTree_Postfix(UIUpgradePlayerTreeMenuController __result) => Ceremonies?.OnUpgradeMenu(__result);
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(UIFollowerSelectMenuController), nameof(UIFollowerSelectMenuController.Show), typeof(List<FollowerSelectEntry>), typeof(bool),
+            typeof(UpgradeSystem.Type), typeof(bool), typeof(bool), typeof(bool), typeof(bool), typeof(bool))]
+        private static void FollowerSelect_Show_Postfix(UIFollowerSelectMenuController __instance, UpgradeSystem.Type followerSelectionType, bool cancellable) =>
+            Ceremonies?.OnFollowerMenu(__instance, followerSelectionType, cancellable);
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(UISermonWheelController), nameof(UISermonWheelController.Show), typeof(InventoryItem.ITEM_TYPE), typeof(bool))]
+        private static void SermonWheel_Show_Postfix(UISermonWheelController __instance, InventoryItem.ITEM_TYPE currency) =>
+            Ceremonies?.OnSermonWheel(__instance, currency);
+
+        // What the watching player sees and hears.
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(FollowerManager), nameof(FollowerManager.SpawnCopyFollower), typeof(Follower), typeof(FollowerInfo), typeof(Vector3),
+            typeof(Transform), typeof(FollowerLocation))]
+        private static void SpawnCopyFollower_Postfix(FollowerManager.SpawnedFollower __result, FollowerInfo followerInfo, FollowerLocation location) =>
+            Ceremonies?.OnCopySpawned(__result, followerInfo, location);
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(AudioManager), nameof(AudioManager.PlayOneShot), typeof(string))]
+        private static void PlayOneShot_Postfix(string soundPath) => Ceremonies?.OnSound(soundPath);
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(AudioManager), nameof(AudioManager.PlayOneShot), typeof(string), typeof(Vector3))]
+        private static void PlayOneShotAt_Postfix(string soundPath) => Ceremonies?.OnSound(soundPath);
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(AudioManager), nameof(AudioManager.PlayOneShot), typeof(string), typeof(GameObject))]
+        private static void PlayOneShotOn_Postfix(string soundPath) => Ceremonies?.OnSound(soundPath);
+    }
+}

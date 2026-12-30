@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GoatOverIP.Core/GoatOverIP.Core.csproj" />
+    <Project Path="src/GoatOverIP.Plugin/GoatOverIP.Plugin.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GoatOverIP.Tests/GoatOverIP.Tests.csproj" />
+  </Folder>
+</Solution>

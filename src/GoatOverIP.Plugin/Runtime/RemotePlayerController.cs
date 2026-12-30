@@ -1,0 +1,493 @@
+using System;
+using GoatOverIP.Core.Net;
+using GoatOverIP.Core.Session;
+using MMTools;
+using Rewired;
+using Spine;
+using Unify.Input;
+using UnityEngine;
+
+namespace GoatOverIP.Plugin.Runtime
+{
+    public sealed class RemotePlayerController
+    {
+        private readonly FileLogger _log;
+        private readonly SessionState _session;
+
+        private bool _spawnRequested;
+        private float _lastSpawnAttemptTime;
+        private Vector3 _targetPos;
+        private Vector3 _velocity;
+        private float _targetFacingAngle;
+        private string _lastAppliedAnim = string.Empty;
+        private bool _hasTargetPos;
+
+        public PlayerFarming LocalPlayer { get; private set; }
+        public PlayerFarming RemotePlayer { get; private set; }
+
+        public RemotePlayerController(FileLogger log, SessionState session)
+        {
+            _log = log;
+            _session = session;
+        }
+
+        public bool IsLocalPlayer(PlayerFarming pf)
+        {
+            if (pf == null) return false;
+            if (!_session.IsActive) return true;
+            RefreshPlayerReferences();
+            return pf == LocalPlayer;
+        }
+
+        public bool IsRemotePlayer(PlayerFarming pf)
+        {
+            if (pf == null || !_session.IsActive) return false;
+            RefreshPlayerReferences();
+            return RemotePlayer != null && pf == RemotePlayer;
+        }
+
+        public void Reset()
+        {
+            _spawnRequested = false;
+            _hasTargetPos = false;
+            _lastAppliedAnim = string.Empty;
+            LocalPlayer = null;
+            RemotePlayer = null;
+        }
+
+        public void Tick(float deltaTime)
+        {
+            if (!_session.IsActive || _session.Phase != ConnectionPhase.InGame)
+            {
+                return;
+            }
+
+            if (MMTransition.IsPlaying || UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "BufferScene")
+            {
+                return;
+            }
+
+            if (PlayerFarming.players == null || PlayerFarming.players.Count == 0)
+            {
+                return;
+            }
+
+            bool needTwoPlayers = _session.IsClient || _session.HasRemotePlayers;
+            if (needTwoPlayers && PlayerFarming.players.Count < 2)
+            {
+                TrySpawnGoatAvatar();
+            }
+
+            RefreshPlayerReferences();
+
+            if (LocalPlayer != null)
+            {
+                EnsureLocalOwnership();
+                if (!Plugin.Runtime.NativeSequencePlaying) EnforceIndependentCamera();
+            }
+
+            if (RemotePlayer != null && !RemotePlayer.GoToAndStopping && !ScriptedMovement)
+            {
+                DriveRemoteAvatar(deltaTime);
+            }
+        }
+
+        private void TrySpawnGoatAvatar()
+        {
+            if (CoopManager.Instance == null || PlayerFarming.players == null || PlayerFarming.players.Count == 0)
+            {
+                return;
+            }
+
+            if (_spawnRequested && Time.unscaledTime - _lastSpawnAttemptTime < 2.0f)
+            {
+                return;
+            }
+
+            _spawnRequested = true;
+            _lastSpawnAttemptTime = Time.unscaledTime;
+
+            try
+            {
+                CoopManager.Instance.temporaryDisableRemoval = true;
+                CoopManager.CoopActive = true;
+
+                PlayerFarming lamb = FindPlayerByLamb(isLamb: true) ?? PlayerFarming.players[0];
+                GameObject goatObj = CoopManager.Instance.CreateCoopPlayer(1);
+                if (goatObj == null)
+                {
+                    _log.Warn("CoopManager.CreateCoopPlayer(1) returned null.");
+                    return;
+                }
+
+                Vector3 spawnPos = _hasTargetPos && !_session.LocalIsLamb
+                    ? _targetPos + new Vector3(1.5f, 0f, 0f)
+                    : lamb.transform.position + new Vector3(1.5f, 0f, 0f);
+
+                goatObj.transform.position = spawnPos;
+                goatObj.transform.parent = lamb.transform.parent;
+
+                PlayerFarming goat = goatObj.GetComponent<PlayerFarming>();
+                if (goat == null)
+                {
+                    _log.Error("Spawned COOP PLAYER1 GameObject has no PlayerFarming component.");
+                    return;
+                }
+
+                goat.isLamb = false;
+                goat.playerID = 1;
+                goat.Init();
+                goatObj.SetActive(true);
+
+                if (!PlayerFarming.players.Contains(goat))
+                {
+                    PlayerFarming.players.Add(goat);
+                }
+
+                MeshRenderer spineRenderer = goat.Spine != null ? goat.Spine.GetComponent<MeshRenderer>() : null;
+                if (spineRenderer != null)
+                {
+                    spineRenderer.enabled = true;
+                }
+
+                if (goat.hudHearts != null)
+                {
+                    goat.hudHearts.gameObject.SetActive(true);
+                }
+
+                goat.SetSkin();
+                PlayerFarming.RefreshPlayersCount();
+                CoopManager.Instance.OnPlayerJoined?.Invoke();
+
+                _log.Info($"Spawned Goat avatar synchronously [Role={_session.Role}, PlayersCount={PlayerFarming.players.Count}, Pos={spawnPos:F1}].");
+            }
+            catch (Exception ex)
+            {
+                _log.Error($"Failed to spawn Goat avatar: {ex}");
+            }
+        }
+
+        public void DespawnRemoteOnDisconnect()
+        {
+            _hasTargetPos = false;
+            _spawnRequested = false;
+            try
+            {
+                if (CoopManager.Instance != null && PlayerFarming.players != null && PlayerFarming.players.Count > 1)
+                {
+                    PlayerFarming goat = FindPlayerByLamb(isLamb: false);
+                    if (goat != null)
+                    {
+                        CoopManager.Instance.temporaryDisableRemoval = false;
+                        var lamb = FindPlayerByLamb(true);
+                        if (lamb != null)
+                        {
+                            LocalPlayer = PlayerFarming.Instance = lamb;
+                            lamb.gameObject.SetActive(true);
+                            if (ReInput.isReady)
+                            {
+                                lamb.rewiredPlayer = RewiredInputManager.GetPlayer(0);
+                                lamb.canUseKeyboard = lamb.rewiredPlayer?.controllers.hasKeyboard == true;
+                            }
+                        }
+                        CoopManager.Instance.RemoveCoopPlayer(goat, instant: true, disengagePlayer: false, withDelay: false);
+                        CoopManager.CoopActive = false;
+                        CoopManager.EnableCoopBlockers(false, true);
+                        _log.Info("Restored single-player controls.");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Non-fatal error while despawning Goat avatar: {ex.Message}");
+            }
+
+            LocalPlayer = FindPlayerByLamb(isLamb: true);
+            RemotePlayer = null;
+        }
+
+        private void RefreshPlayerReferences()
+        {
+            if (PlayerFarming.players == null || PlayerFarming.players.Count == 0)
+            {
+                LocalPlayer = null;
+                RemotePlayer = null;
+                return;
+            }
+
+            PlayerFarming lamb = FindPlayerByLamb(isLamb: true) ?? PlayerFarming.players[0];
+            PlayerFarming goat = FindPlayerByLamb(isLamb: false);
+
+            if (_session.LocalIsLamb)
+            {
+                LocalPlayer = lamb;
+                RemotePlayer = goat;
+            }
+            else
+            {
+                // Never publish Lamb's transient spawn state as Goat's.
+                LocalPlayer = goat;
+                RemotePlayer = lamb;
+            }
+        }
+
+        private static PlayerFarming FindPlayerByLamb(bool isLamb)
+        {
+            if (PlayerFarming.players == null) return null;
+            for (int i = 0; i < PlayerFarming.players.Count; i++)
+            {
+                PlayerFarming pf = PlayerFarming.players[i];
+                if (pf != null && pf.isLamb == isLamb)
+                {
+                    return pf;
+                }
+            }
+            return null;
+        }
+
+        private void EnsureLocalOwnership()
+        {
+            if (CoopManager.Instance != null)
+            {
+                CoopManager.Instance.temporaryDisableRemoval = true;
+            }
+
+            if (PlayerFarming.Instance != LocalPlayer && !Plugin.Runtime.NativeSequencePlaying)
+            {
+                PlayerFarming.Instance = LocalPlayer;
+            }
+
+            // Always bind primary Rewired Player (0 = keyboard/mouse/main gamepad) to our LOCAL player!
+            if (ReInput.isReady)
+            {
+                Player primary = RewiredInputManager.GetPlayer(0);
+                if (primary != null && LocalPlayer.rewiredPlayer != primary)
+                {
+                    LocalPlayer.rewiredPlayer = primary;
+                    LocalPlayer.canUseKeyboard = primary.controllers.hasKeyboard;
+                }
+            }
+
+            if (RemotePlayer != null)
+            {
+                // Remote player never reads local controls.
+                RemotePlayer.rewiredPlayer = null;
+                RemotePlayer.canUseKeyboard = false;
+                if (RemotePlayer.interactor != null)
+                {
+                    RemotePlayer.interactor.HideIndicator();
+                }
+            }
+        }
+
+        private void EnforceIndependentCamera()
+        {
+            CameraFollowTarget cam = CameraFollowTarget.Instance;
+            if (cam == null || LocalPlayer == null || LocalPlayer.CameraBone == null)
+            {
+                return;
+            }
+
+            // Strip any camera target belonging to the remote player (CameraBone, root, or child).
+            if (RemotePlayer != null && cam.targets != null)
+            {
+                for (int i = cam.targets.Count - 1; i >= 0; i--)
+                {
+                    GameObject go = cam.targets[i]?.gameObject;
+                    if (go != null && (go == RemotePlayer.gameObject || go == RemotePlayer.CameraBone || go.GetComponentInParent<PlayerFarming>(includeInactive: true) == RemotePlayer))
+                    {
+                        cam.targets.RemoveAt(i);
+                    }
+                }
+            }
+
+            if (!cam.Contains(LocalPlayer.CameraBone) && !LetterBox.IsPlaying && !MMConversation.isPlaying && !GameManager.overridePlayerPosition)
+            {
+                cam.AddTarget(LocalPlayer.CameraBone, 1f);
+            }
+
+            PlayerFarming.AllCoopPlayersInCamera = false;
+        }
+
+        // A scene both watch moves both avatars. During a private one the partner simply carries on.
+        private static bool ScriptedMovement => Plugin.Runtime.CutsceneSync.IsPlaying && !Plugin.Runtime.CutsceneSync.IsMirroring;
+
+        public void ApplyRemoteState(PlayerStatePacket state)
+        {
+            _targetPos = new Vector3(state.PosX, state.PosY, state.PosZ);
+            _velocity = new Vector3(state.VelX, state.VelY, 0f);
+            _targetFacingAngle = state.FacingAngle;
+            _hasTargetPos = true;
+
+            if (RemotePlayer == null || RemotePlayer.GoToAndStopping || ScriptedMovement)
+            {
+                return;
+            }
+
+            // Show or hide remote avatar depending on whether both players are in the same FollowerLocation.
+            bool sameLocation = state.Location == (int)PlayerFarming.Location;
+            if (RemotePlayer.gameObject.activeSelf != sameLocation)
+            {
+                RemotePlayer.gameObject.SetActive(sameLocation);
+            }
+
+            if (!sameLocation)
+            {
+                // Inactive avatars in another location must not trip CoopManager's door blockers here.
+                if (RemotePlayer.state != null && (RemotePlayer.state.CURRENT_STATE == StateMachine.State.InActive ||
+                    RemotePlayer.state.CURRENT_STATE == StateMachine.State.CustomAnimation))
+                    RemotePlayer.state.CURRENT_STATE = StateMachine.State.Idle;
+                return;
+            }
+
+            float dist = Vector3.Distance(RemotePlayer.transform.position, _targetPos);
+            if (dist > 6f)
+            {
+                RemotePlayer.transform.position = _targetPos;
+            }
+
+            if (RemotePlayer.state != null)
+            {
+                RemotePlayer.state.facingAngle = state.FacingAngle;
+                RemotePlayer.state.LookAngle = state.FacingAngle;
+                StateMachine.State targetState = (StateMachine.State)state.StateMachineState;
+                if (RemotePlayer.state.CURRENT_STATE != targetState)
+                {
+                    RemotePlayer.state.CURRENT_STATE = targetState;
+                }
+            }
+
+            RemotePlayer.CarryingDeadFollowerID = state.CarryingDeadFollowerId;
+
+            if (RemotePlayer.Spine != null)
+            {
+                if (Mathf.Abs(state.SpineScaleX) > 0.01f)
+                {
+                    RemotePlayer.Spine.skeleton.ScaleX = state.SpineScaleX;
+                }
+
+                if (!string.IsNullOrEmpty(state.SpineAnim) && state.SpineAnim != _lastAppliedAnim)
+                {
+                    try
+                    {
+                        TrackEntry current = RemotePlayer.Spine.AnimationState?.GetCurrent(0);
+                        if (current == null || current.Animation == null || current.Animation.Name != state.SpineAnim)
+                        {
+                            RemotePlayer.Spine.AnimationState?.SetAnimation(0, state.SpineAnim, state.SpineLoop);
+                        }
+                        _lastAppliedAnim = state.SpineAnim;
+                    }
+                    catch
+                    {
+                        // Ignore unknown animation names across differing skins.
+                    }
+                }
+            }
+        }
+
+        private void DriveRemoteAvatar(float deltaTime)
+        {
+            if (!_hasTargetPos || !RemotePlayer.gameObject.activeSelf)
+            {
+                return;
+            }
+
+            // Smooth exponential interpolation with slight velocity lead.
+            float t = 1f - Mathf.Exp(-18f * Mathf.Clamp(deltaTime, 0.001f, 0.1f));
+            Vector3 next = Vector3.Lerp(RemotePlayer.transform.position, _targetPos, t);
+            RemotePlayer.transform.position = next;
+
+            if (RemotePlayer.state != null)
+            {
+                RemotePlayer.state.facingAngle = _targetFacingAngle;
+            }
+        }
+
+        public PlayerStatePacket CaptureLocalState(uint sequence, bool isInLocalMenu)
+        {
+            PlayerFarming pf = LocalPlayer ?? PlayerFarming.Instance;
+            if (pf == null)
+            {
+                return new PlayerStatePacket
+                {
+                    PlayerId = _session.LocalPlayerId,
+                    Sequence = sequence,
+                    Location = (int)PlayerFarming.Location,
+                    IsInLocalMenu = isInLocalMenu
+                };
+            }
+
+            Vector3 pos = pf.transform.position;
+            string animName = string.Empty;
+            bool animLoop = true;
+            float scaleX = 1f;
+
+            if (pf.Spine != null)
+            {
+                if (pf.Spine.skeleton != null)
+                {
+                    scaleX = pf.Spine.skeleton.ScaleX;
+                }
+                TrackEntry track = pf.Spine.AnimationState?.GetCurrent(0);
+                if (track != null && track.Animation != null)
+                {
+                    animName = track.Animation.Name;
+                    animLoop = track.Loop;
+                }
+            }
+
+            float velX = 0f;
+            float velY = 0f;
+            if (pf.playerController != null)
+            {
+                velX = pf.playerController.xDir;
+                velY = pf.playerController.yDir;
+            }
+
+            return new PlayerStatePacket
+            {
+                PlayerId = _session.LocalPlayerId,
+                Sequence = sequence,
+                PosX = pos.x,
+                PosY = pos.y,
+                PosZ = pos.z,
+                VelX = velX,
+                VelY = velY,
+                FacingAngle = pf.state != null ? pf.state.facingAngle : 0f,
+                StateMachineState = pf.state != null ? (int)pf.state.CURRENT_STATE : 0,
+                SpineAnim = animName,
+                SpineLoop = animLoop,
+                SpineScaleX = scaleX,
+                CarryingDeadFollowerId = pf.CarryingDeadFollowerID,
+                Location = (int)PlayerFarming.Location,
+                IsInLocalMenu = isInLocalMenu
+            };
+        }
+
+        public bool TryWarpLocalToPartner()
+        {
+            if (LocalPlayer == null || RemotePlayer == null)
+            {
+                return false;
+            }
+
+            if (LocationManager.LocationIsDungeon(PlayerFarming.Location))
+            {
+                return false;
+            }
+
+            if (!RemotePlayer.gameObject.activeSelf)
+            {
+                return false;
+            }
+
+            Vector3 target = RemotePlayer.transform.position + new Vector3(1.0f, 0f, 0f);
+            LocalPlayer.transform.position = target;
+            if (CameraFollowTarget.Instance != null)
+            {
+                CameraFollowTarget.Instance.SnapTo(target);
+            }
+            return true;
+        }
+    }
+}

@@ -1,0 +1,9 @@
+_decompiled/
+bin/
+obj/
+logs/
+*.user
+*.suo
+.vs/
+_tmp_*
+dist/
