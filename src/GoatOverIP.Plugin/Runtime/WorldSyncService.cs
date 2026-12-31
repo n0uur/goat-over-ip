@@ -26,11 +26,22 @@ namespace GoatOverIP.Plugin.Runtime
         public bool IsApplyingInventoryFromNet { get; private set; }
 
         // Followers animate the body on track 1. Track 0 is the face.
-        private const int BodyTrack = 1;
+        internal const int BodyTrack = 1;
 
         // Smooth follower target positions on Client.
         private readonly Dictionary<int, Vector3> _remoteFollowerTargets = new Dictionary<int, Vector3>();
-        private readonly Dictionary<int, int> _errands = new Dictionary<int, int>();
+        private sealed class Errand
+        {
+            public int Structure;
+            public Type Job;
+            public Vector3 Place, Work;
+            public float SetOff;
+        }
+
+        // Rocks and buildings are in the way of whoever walks to them.
+        private const float NearEnough = 4f, WalkBegins = 1.5f, WalkAgain = 5f;
+
+        private readonly Dictionary<int, Errand> _errands = new Dictionary<int, Errand>();
         private readonly Dictionary<int, Follower> _bodies = new Dictionary<int, Follower>();
 
         public WorldSyncService(
@@ -278,7 +289,7 @@ namespace GoatOverIP.Plugin.Runtime
 
         // Bed rest looks up the follower's bed without checking that it still exists.
         private static int Workplace(FollowerBrain brain) =>
-            brain.CurrentTask is FollowerTask_SleepBedRest && brain.GetAssignedDwellingStructure() == null ? 0 : brain.CurrentTask?.UsingStructureID ?? 0;
+            brain.CurrentTask is FollowerTask_SleepBedRest && brain.GetAssignedDwellingStructure() == null ? 0 : WorkPose.TargetOf(brain.CurrentTask);
 
         public void HostBroadcastFollowers()
         {
@@ -338,7 +349,7 @@ namespace GoatOverIP.Plugin.Runtime
                     continue;
                 }
 
-                _errands.Remove(entry.FollowerId);
+                if (_errands.Remove(entry.FollowerId)) WorkPose.Settle(f);
                 var target = new Vector3(entry.PosX, entry.PosY, entry.PosZ);
                 _remoteFollowerTargets[entry.FollowerId] = target;
                 if (Vector3.Distance(f.transform.position, target) > 5f) f.transform.position = target;
@@ -355,12 +366,40 @@ namespace GoatOverIP.Plugin.Runtime
         private void SendOnErrand(Follower f, FollowerSyncEntry entry)
         {
             _remoteFollowerTargets.Remove(entry.FollowerId);
-            if (_errands.TryGetValue(entry.FollowerId, out int structure) && structure == entry.StructureId) return;
-            _errands[entry.FollowerId] = entry.StructureId;
+            FollowerTask task = f.Brain.CurrentTask;
+            string pose = WorkPose.Of(task, entry.StructureId);
+            if (_errands.TryGetValue(entry.FollowerId, out Errand errand) && errand.Structure == entry.StructureId && errand.Job == task?.GetType())
+            {
+                if (f.State == null || f.State.CURRENT_STATE == StateMachine.State.Moving) return;
+                if (errand.Structure == 0)
+                {
+                    if (WorkPose.IsAnywhere(task)) WorkPose.Begin(f, pose, f.transform.position);
+                    return;
+                }
+                float left = Vector2.Distance(f.transform.position, errand.Place), since = Time.time - errand.SetOff;
+                if (left < 1f || left < NearEnough && since > WalkBegins)
+                {
+                    if (pose != null) WorkPose.Begin(f, pose, errand.Work);
+                }
+                else if (since > WalkAgain)
+                {
+                    errand.SetOff = Time.time;
+                    f.GoTo(errand.Place, null);
+                }
+                return;
+            }
+            errand = new Errand { Job = task?.GetType(), SetOff = Time.time };
+            _errands[entry.FollowerId] = errand;
+            // Whatever the host's body did last must not go on for ever.
+            WorkPose.Settle(f);
+            // Not here yet, or nowhere in particular: the first is asked again with the next batch.
             if (entry.StructureId == 0 || !StructureBrain.TryFindBrainByID(in entry.StructureId, out StructureBrain brain)) return;
+            errand.Structure = entry.StructureId;
+            errand.Work = errand.Place = brain.Data.Position;
             // Followers sharing a building do not stand inside each other.
             float angle = entry.FollowerId * 2.4f;
-            f.GoTo(brain.Data.Position + new Vector3(Mathf.Cos(angle), Mathf.Sin(angle)) * 0.75f, null);
+            if (!WorkPose.IsInside(task)) errand.Place += new Vector3(Mathf.Cos(angle), Mathf.Sin(angle)) * 0.75f;
+            f.GoTo(errand.Place, null);
         }
 
         public void ClientTickFollowerInterpolation(float deltaTime)
