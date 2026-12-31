@@ -27,8 +27,16 @@ public sealed partial class CoopTrial : BaseUnityPlugin
     private bool _host;
     private static PlayerFarming Local => MP.Runtime.RemotePlayers.LocalPlayer;
     private static PlayerFarming Remote => MP.Runtime.RemotePlayers.RemotePlayer;
+    // GOIP_COOP_GOD=1, also without a trial: nothing hurts either player, to look around by hand.
+    private static bool Unhurt(ref bool __result) => __result = false;
+
     private void Awake()
     {
+        if (Environment.GetEnvironmentVariable("GOIP_COOP_GOD") == "1")
+        {
+            new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(HealthPlayer), nameof(HealthPlayer.DealDamage)), new HarmonyMethod(typeof(CoopTrial), nameof(Unhurt)));
+            MP.Log.Info("[trial] nothing hurts the players");
+        }
         _dir = Environment.GetEnvironmentVariable("GOIP_COOP_TRIAL");
         if (string.IsNullOrEmpty(_dir) || MP.Options.AutoRole == SessionRole.None) return;
         _host = MP.Options.AutoRole == SessionRole.Host;
@@ -195,7 +203,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
     // The game walks both into a crusade in a close-up, at distance 6.
     private float _walkInFrom = -1f, _walkInFarthest;
     private int _walkInTargets;
-    private string _walkInLead;
+    private string _walkInLead, _walkInLook;
 
     // The head on the box of every dialogue, copies included.
     private readonly List<string> _heads = new List<string>();
@@ -220,6 +228,11 @@ public sealed partial class CoopTrial : BaseUnityPlugin
     private void WatchWalkIn()
     {
         CameraFollowTarget camera = CameraFollowTarget.Instance;
+        if (camera != null && BiomeGenerator.Instance != null && !File.Exists(FileName(_role ?? "none", "room")))
+        {
+            string look = $"bars {LetterBox.IsPlaying} zoom {camera.targetDistance:F0} talk {camera.IN_CONVERSATION} targets {camera.targets.Count} at {PlayerFarming.Location} dark {MMTransition.IsPlaying}";
+            if (look != _walkInLook) MP.Log.Info($"[trial] opening: {_walkInLook = look}");
+        }
         if (camera == null || !LetterBox.IsPlaying || camera.targetDistance != 6f || BiomeGenerator.Instance == null || File.Exists(FileName(_role ?? "none", "room"))) return;
         if (_walkInFrom < 0f) _walkInFrom = Time.realtimeSinceStartup;
         _walkInFarthest = Mathf.Max(_walkInFarthest, camera.distance);
@@ -465,7 +478,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
             yield break;
         }
         // The tour of the rooms and the crusade (GOIP_COOP_ONLY=crusade) need no cult, only two players standing in one.
-        if (!Only("rooms") && !Only("crusade") && !Only("ghost") && !Only("trip") && !Only("decor") && !Only("revive") && !Only("death") && !Only("fall") && !Only("views") && !Only("arms") && !Only("heads") && !Only("work")) yield return Base();
+        if (!Only("rooms") && !Only("crusade") && !Only("ghost") && !Only("trip") && !Only("decor") && !Only("revive") && !Only("death") && !Only("fall") && !Only("views") && !Only("arms") && !Only("heads") && !Only("work") && !Only("visit") && !Only("rejoin") && !Only("escape") && !Only("body")) yield return Base();
         else yield return Meet();
         MP.Log.Info($"[trial] window really at {Screen.mainWindowPosition}, {Screen.width}x{Screen.height}");
         if (Only("work"))
@@ -477,6 +490,18 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         if (Only("views"))
         {
             yield return WatchViews();
+            Mark("pass");
+            yield break;
+        }
+        if (Only("body"))
+        {
+            yield return CarryBodies();
+            Mark("pass");
+            yield break;
+        }
+        if (Only("visit"))
+        {
+            yield return Visits();
             Mark("pass");
             yield break;
         }
@@ -500,6 +525,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
             Mark("pass");
             yield break;
         }
+        if (Only("escape")) yield return TwoToLose();
         if (_host) MP.Runtime.CrusadeSync.HostLaunchAuthorizedCrusade(FollowerLocation.Dungeon1_1, "Dungeon1");
         yield return new WaitUntil(() => MP.Runtime.Session.Phase == ConnectionPhase.InGame && MP.Runtime.Session.HasRemotePlayers &&
             BiomeGenerator.Instance != null && BiomeGenerator.Instance.CurrentRoom != null && !MMTransition.IsPlaying && Local != null && Remote != null);
@@ -551,6 +577,12 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         yield return SharedChoices();
         if (Only("choices"))
         {
+            Mark("pass");
+            yield break;
+        }
+        if (Only("escape"))
+        {
+            yield return EscapeTogether();
             Mark("pass");
             yield break;
         }
@@ -662,6 +694,12 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         Mark("next", $"{biome.Seed}:{biome.CurrentX}:{biome.CurrentY}");
         yield return new WaitUntil(() => Partner("next"));
         yield return Arrive(biome, 0);
+        if (Only("rejoin"))
+        {
+            yield return ComeBackTwice();
+            Mark("pass");
+            yield break;
+        }
         _reading = true;
         yield return Clear(biome, 0);
         if (Only("death"))
@@ -741,8 +779,21 @@ public sealed partial class CoopTrial : BaseUnityPlugin
             if (prompt != null && !prompt.IsShowing && !prompt.IsHiding) AccessTools.Method(prompt.GetType(), "SelectDifficulty").Invoke(prompt, new object[] { 2 });
             quiet = ready && UIMenuBase.ActiveMenus.Count == 0 ? quiet + Time.unscaledDeltaTime : 0f;
         }
+        ReportDifficulty();
         Mark("met");
         yield return new WaitUntil(() => Partner("met"));
+    }
+
+    private static bool _difficultyTold;
+
+    // What the game makes harder or easier for two.
+    private static void ReportDifficulty()
+    {
+        string Numbers(DifficultyData data) => string.Join(" ", typeof(DifficultyData).GetFields().Where(field => field.DeclaringType == typeof(DifficultyData)).Select(field => $"{field.Name}={field.GetValue(data)}"));
+        MP.Log.Info($"[trial] difficulty in use, coop {CoopManager.CoopActive}: {Numbers(DifficultyManager.CurrentDifficultyData)}");
+        if (_difficultyTold) return;
+        _difficultyTold = true;
+        foreach (DifficultyData data in Resources.LoadAll<DifficultyData>("Data/Difficulty Data")) MP.Log.Info($"[trial] difficulty {data.name}: {Numbers(data)}");
     }
 
     // Now and then the game never offers a newcomer to the one next to them. This is everything it looks at.
@@ -1798,7 +1849,8 @@ public sealed partial class CoopTrial : BaseUnityPlugin
     private IEnumerator Fight(BiomeGenerator biome, int step)
     {
         yield return Pause(1.5f);
-        Mark("enemies" + step, string.Join(",", Enemies().Select(h => $"{h.name}:{h.totalHP:F1}").OrderBy(x => x)));
+        // One that was brought in later is called a clone here.
+        Mark("enemies" + step, string.Join(",", Enemies().Select(h => $"{h.name.Replace("(Clone)", "")}:{h.totalHP:F1}").OrderBy(x => x)));
         yield return new WaitUntil(() => Partner("enemies" + step));
         MP.Log.Info($"[trial] before the fight: {DescribeEnemies()}");
         if (ReadPartner("enemies" + step) != Read(FileName(_role, "enemies" + step))) throw new Exception("Different enemies");
