@@ -1,0 +1,269 @@
+using System;
+using System.Reflection;
+using GoatOverIP.Core.Net;
+using GoatOverIP.Core.Session;
+using HarmonyLib;
+using Lamb.UI;
+using MMTools;
+using UnityEngine;
+
+namespace GoatOverIP.Plugin.Runtime
+{
+    // Things the game shows only on the machine they happen on, although both players would see them on a shared screen.
+    public sealed class PartnerViews
+    {
+        private enum Message : byte { Fight = 1, FightOver, MysticLight, Line, Found }
+
+        private const float LineInterval = 1f / 15f, LineSilence = 1f, FoundPatience = 30f;
+        private static readonly FieldInfo Hooks = AccessTools.Field(typeof(Interaction_Fishing), "fishingHooks");
+        private static readonly FieldInfo Lines = AccessTools.Field(typeof(Interaction_Fishing), "fishingLines");
+        private static readonly FieldInfo Overlay = AccessTools.Field(typeof(Interaction_MysticShop), "LUTOverlay");
+
+        private struct Find
+        {
+            public UINewItemOverlayController.TypeOfCard Card;
+            public int Building, Clothing, Item;
+            public string Skin;
+            public float Until;
+        }
+
+        private readonly MultiplayerRuntime _runtime;
+        private readonly Action<byte[], DeliveryMode> _send;
+
+        private Vector3? _fight;
+        private HUD_Manager _fightShownOn;
+        private Interaction_MysticShop _shop;
+        private int _light, _partnerLight;
+        private bool _casting;
+        private float _nextLine, _lineSeen;
+        private Find? _found;
+
+        /// <summary>For the trial.</summary>
+        internal Vector3? Fight => _fight;
+        internal bool PartnerLineShown { get; private set; }
+
+        public PartnerViews(MultiplayerRuntime runtime, Action<byte[], DeliveryMode> send)
+        {
+            _runtime = runtime;
+            _send = send;
+        }
+
+        private bool Connected => _runtime.Session.Phase == ConnectionPhase.InGame && _runtime.Session.HasRemotePlayers;
+        private PlayerFarming Local => _runtime.RemotePlayers.LocalPlayer;
+        private PlayerFarming Partner => _runtime.RemotePlayers.RemotePlayer;
+
+        private void Send(Message message, Action<NetWriter> write = null, DeliveryMode mode = DeliveryMode.ReliableOrdered)
+        {
+            if (!Connected) return;
+            var w = new NetWriter(PacketType.PartnerView, 48);
+            w.WriteByte((byte)message);
+            write?.Invoke(w);
+            _send(w.ToArray(), mode);
+        }
+
+        public void Handle(NetReader r)
+        {
+            switch ((Message)r.ReadByte())
+            {
+                case Message.Fight:
+                    Vector3 where = EncounterValues.ReadVector3(r);
+                    if (_runtime.Session.IsHost) return;
+                    _fight = where;
+                    _fightShownOn = null;
+                    break;
+                case Message.FightOver:
+                    if (_runtime.Session.IsHost) return;
+                    _fight = null;
+                    HUD_Manager.Instance?.ClearFightingTarget();
+                    break;
+                case Message.MysticLight:
+                    ShowLight(r.ReadByte());
+                    break;
+                case Message.Line:
+                    bool shown = r.ReadBool();
+                    ShowLine(shown, EncounterValues.ReadVector3(r));
+                    break;
+                case Message.Found:
+                    _found = new Find
+                    {
+                        Card = (UINewItemOverlayController.TypeOfCard)r.ReadByte(), Building = r.ReadInt32(), Clothing = r.ReadInt32(), Item = r.ReadInt32(),
+                        Skin = r.ReadString(), Until = Time.unscaledTime + FoundPatience
+                    };
+                    break;
+            }
+        }
+
+        public void Tick()
+        {
+            if (!Connected) return;
+            if (!_runtime.Session.IsHost && _fight.HasValue && HUD_Manager.Instance != null && _fightShownOn != HUD_Manager.Instance)
+            {
+                _fightShownOn = HUD_Manager.Instance;
+                _fightShownOn.SetFightingTarget(new HUD_Manager.FightingTarget(_fight.Value));
+            }
+            TickLight();
+            TickLine();
+            TickFound();
+        }
+
+        public void Resync()
+        {
+            if (_runtime.Session.IsHost && _fight.HasValue) SendFight();
+            _light = 0;
+        }
+
+        public void LeaveScene()
+        {
+            _light = _partnerLight = 0;
+            _shop = null;
+            _found = null;
+        }
+
+        public void Reset()
+        {
+            ShowLight(0);
+            ShowLine(false, default);
+            if (!_runtime.Session.IsHost) _fight = null;
+            _fightShownOn = null;
+            _casting = false;
+            LeaveScene();
+        }
+
+        // ---------------- TWO FOLLOWERS FIGHT ----------------
+
+        // Only the host's followers decide anything, so only the host's game learns of it.
+        internal void OnFight(HUD_Manager.FightingTarget target)
+        {
+            if (_runtime.Session.IsClient) return;
+            bool had = _fight.HasValue;
+            _fight = target?.Position;
+            if (target != null) SendFight();
+            else if (had) Send(Message.FightOver);
+        }
+
+        private void SendFight() => Send(Message.Fight, w => EncounterValues.Write(w, _fight.Value));
+
+        // ---------------- THE MYSTIC SELLER ----------------
+
+        internal void Watch(Interaction_MysticShop shop) => _shop = shop;
+
+        private static GameObject Lut(Interaction_MysticShop shop) => (GameObject)Overlay.GetValue(shop);
+
+        private void TickLight()
+        {
+            if (_shop == null) return;
+            int now = (_shop.LightingOverrideAngry.activeSelf ? 1 : 0) | (Lut(_shop).activeSelf ? 2 : 0);
+            now &= ~_partnerLight;
+            if (now == _light) return;
+            _light = now;
+            Send(Message.MysticLight, w => w.WriteByte((byte)now));
+        }
+
+        private void ShowLight(int light)
+        {
+            int before = _partnerLight;
+            if (_shop == null || light == before) return;
+            _partnerLight = light;
+            if (((light ^ before) & 1) != 0)
+            {
+                _shop.LightingOverrideAngry.SetActive((light & 1) != 0);
+                if ((light & 1) != 0) CameraManager.instance.ShakeCameraForDuration(1f, 1.2f, 0.25f);
+            }
+            if (((light ^ before) & 2) != 0) Lut(_shop).SetActive((light & 2) != 0);
+        }
+
+        // ---------------- FISHING ----------------
+
+        // Alone, each player uses the first of the spot's two lines. The second one is free for the partner's.
+        private void TickLine()
+        {
+            if (PartnerLineShown && Time.unscaledTime - _lineSeen > LineSilence) ShowLine(false, default);
+            Interaction_Fishing spot = Interaction_Fishing.Instance;
+            bool casting = spot != null && ((Transform[])Lines.GetValue(spot))[0].gameObject.activeSelf;
+            if (!casting && !_casting || casting && Time.unscaledTime < _nextLine) return;
+            _casting = casting;
+            _nextLine = Time.unscaledTime + LineInterval;
+            Vector3 hook = casting ? ((Transform[])Hooks.GetValue(spot))[0].position : default;
+            Send(Message.Line, w =>
+            {
+                w.WriteBool(casting);
+                EncounterValues.Write(w, hook);
+            });
+        }
+
+        private void ShowLine(bool shown, Vector3 hook)
+        {
+            Interaction_Fishing spot = Interaction_Fishing.Instance;
+            PlayerFarming partner = Partner;
+            if (spot == null || shown && (partner == null || !partner.gameObject.activeInHierarchy))
+            {
+                PartnerLineShown = false;
+                return;
+            }
+            if (!shown && !PartnerLineShown) return;
+            _lineSeen = Time.unscaledTime;
+            PartnerLineShown = shown;
+            if (shown)
+            {
+                spot.curvedLinePoint[1].lockToGameObject = partner.FishingLineBone;
+                ((Transform[])Hooks.GetValue(spot))[1].position = hook;
+            }
+            ((Transform[])Hooks.GetValue(spot))[1].gameObject.SetActive(shown);
+            ((Transform[])Lines.GetValue(spot))[1].gameObject.SetActive(shown);
+        }
+
+        // ---------------- BLUEPRINTS AND OTHER FINDS ----------------
+
+        internal void OnFound(FoundItemPickUp item, InventoryItem.ITEM_TYPE type, string skin)
+        {
+            // Without a building the menu picks one itself, and the overlay is what remembers it.
+            int building = (int)item.DecorationType;
+            if (item.typeOfCard == UINewItemOverlayController.TypeOfCard.Decoration && item.DecorationType == StructureBrain.TYPES.NONE)
+                foreach (UIMenuBase menu in UIMenuBase.ActiveMenus)
+                    if (menu is UINewItemOverlayController overlay) building = (int)overlay.pickedBuilding;
+            Send(Message.Found, w =>
+            {
+                w.WriteByte((byte)item.typeOfCard);
+                w.WriteInt32(building);
+                w.WriteInt32((int)item.clothingType);
+                w.WriteInt32((int)type);
+                w.WriteString(skin ?? string.Empty);
+            });
+        }
+
+        // The partner's find is this cult's find. It waits for a calm moment.
+        private void TickFound()
+        {
+            if (!_found.HasValue) return;
+            Find find = _found.Value;
+            if (Time.unscaledTime > find.Until)
+            {
+                _found = null;
+                return;
+            }
+            PlayerFarming local = Local;
+            if (local == null || local.IsKnockedOut || local.GoToAndStopping || MMTransition.IsPlaying || LetterBox.IsPlaying || _runtime.NativeSequencePlaying ||
+                UIMenuBase.ActiveMenus.Count > 0 || Health.team2.Count > 0 && EncounterSyncService.InDungeon ||
+                local.state.CURRENT_STATE != StateMachine.State.Idle && local.state.CURRENT_STATE != StateMachine.State.Moving) return;
+            _found = null;
+            UINewItemOverlayController overlay = MonoSingleton<UIManager>.Instance.ShowNewItemOverlay();
+            Vector3 from = Partner != null && Partner.gameObject.activeInHierarchy ? Partner.transform.position : local.transform.position;
+            switch (find.Card)
+            {
+                case UINewItemOverlayController.TypeOfCard.Decoration:
+                    overlay.pickedBuilding = (StructureBrain.TYPES)find.Building;
+                    overlay.Show(find.Card, from, pickFromAvailable: false);
+                    break;
+                case UINewItemOverlayController.TypeOfCard.Outfit:
+                    overlay.Show(find.Card, from, (FollowerClothingType)find.Clothing);
+                    break;
+                case UINewItemOverlayController.TypeOfCard.FollowerSkin:
+                    overlay.Show(find.Card, from, find.Skin);
+                    break;
+                default:
+                    overlay.Show(find.Card, from, (InventoryItem.ITEM_TYPE)find.Item);
+                    break;
+            }
+        }
+    }
+}

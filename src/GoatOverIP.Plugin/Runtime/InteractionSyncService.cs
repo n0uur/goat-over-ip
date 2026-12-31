@@ -34,7 +34,8 @@ namespace GoatOverIP.Plugin.Runtime
             _send = send;
         }
 
-        private static bool Shared(Interaction item) => item.allowMultipleInteractors &&
+        // Everybody has a fishing line of their own.
+        private static bool Shared(Interaction item) => item is Interaction_Fishing || item.allowMultipleInteractors &&
             (Interactor.UseRegions || item.CanMultiplePlayersInteract || Interactor.CanBothPlayersInteraction(item));
 
         private static bool InScope(InteractionFocus target)

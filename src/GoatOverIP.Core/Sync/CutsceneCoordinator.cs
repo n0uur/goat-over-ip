@@ -51,6 +51,10 @@ namespace GoatOverIP.Core.Sync
             if (string.IsNullOrEmpty(method)) return null;
             int end = method.IndexOf("::", StringComparison.Ordinal);
             if (end <= 0) return null;
+            // A routine runs in a class of its own inside its owner: Owner+<Routine>d__1::MoveNext.
+            int routine = method.LastIndexOf("+<", end, StringComparison.Ordinal);
+            if (routine < 0) routine = method.LastIndexOf("/<", end, StringComparison.Ordinal);
+            if (routine > 0) end = routine;
             int start = method.LastIndexOfAny(new[] { '<', '.', '+', '/' }, end - 1) + 1;
             return start < end ? method.Substring(start, end - start) : null;
         }

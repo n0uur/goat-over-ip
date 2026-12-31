@@ -223,6 +223,8 @@ namespace GoatOverIP.Plugin.Runtime
 
         private void RefreshPlayerReferences()
         {
+            // The list is short of the partner for a moment.
+            if (FishingAlone.Active) return;
             if (PlayerFarming.players == null || PlayerFarming.players.Count == 0)
             {
                 LocalPlayer = null;

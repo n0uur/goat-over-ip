@@ -1411,6 +1411,7 @@ namespace GoatOverIP.Plugin.Runtime
         internal string CallerName()
         {
             if (_speaking) return nameof(Interaction_SimpleConversation);
+            if (FishingAlone.Active) return nameof(Interaction_Fishing);
             StackTrace trace = new StackTrace(false);
             for (int i = 0; i < trace.FrameCount; i++)
             {

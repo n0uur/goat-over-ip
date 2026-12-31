@@ -65,6 +65,7 @@ namespace GoatOverIP.Plugin.Runtime
         internal AdventureMapSync AdventureMap { get; private set; }
         public SharedChoiceSync SharedChoice { get; private set; }
         public GoatArrival Arrival { get; private set; }
+        public PartnerViews Views { get; private set; }
         private uint _playerStateSeq;
 
         private float _playerSyncTimer;
@@ -132,6 +133,7 @@ namespace GoatOverIP.Plugin.Runtime
             AdventureMap = new AdventureMapSync(this, SendToHostOrBroadcast);
             SharedChoice = new SharedChoiceSync(this, SendToHostOrBroadcast, log);
             Arrival = new GoatArrival(this, SendToHostOrBroadcast, log);
+            Views = new PartnerViews(this, SendToHostOrBroadcast);
             CultState = new CultStateSyncService(this, SendToHostOrBroadcast, log);
             SaveSync.Shared = cult =>
             {
@@ -421,6 +423,7 @@ namespace GoatOverIP.Plugin.Runtime
             AdventureMap.Reset();
             SharedChoice.Reset();
             Arrival.Reset();
+            Views.Reset();
             CultState.Reset();
             FollowerSync.Reset();
             StructureSync.Reset();
@@ -442,6 +445,7 @@ namespace GoatOverIP.Plugin.Runtime
             LootSync.Resync();
             StorySync.Resync();
             SharedChoice.Resync();
+            Views.Resync();
         }
 
         private void CreateTransport()
@@ -560,6 +564,7 @@ namespace GoatOverIP.Plugin.Runtime
                 StorySync.Tick();
                 SharedChoice.Tick();
                 Arrival.Tick();
+                Views.Tick();
             }
             CrusadeSync.Tick();
             CombatSync.ClientTickEnemyInterpolation(dt);
@@ -811,6 +816,7 @@ namespace GoatOverIP.Plugin.Runtime
                 AdventureMap.Reset();
                 SharedChoice.LeaveScene();
                 Arrival.LeaveScene();
+                Views.LeaveScene();
                 CombatSync.ClearRoomEnemyRegistry();
                 CultState.LeaveScene();
                 FollowerSync.LeaveScene();
@@ -961,6 +967,9 @@ namespace GoatOverIP.Plugin.Runtime
                         break;
                     case PacketType.GoatArrival:
                         Arrival.Handle(r);
+                        break;
+                    case PacketType.PartnerView:
+                        Views.Handle(r);
                         break;
                     case PacketType.SharedChoice:
                         SharedChoice.Handle(r);

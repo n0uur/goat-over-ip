@@ -178,6 +178,8 @@ namespace GoatOverIP.Tests
         [Theory]
         [InlineData("DMD<Interaction_TempleAltar::OnInteract>", "Interaction_TempleAltar")]
         [InlineData("DMD<MMTools.MMConversation::Play>", "MMConversation")]
+        [InlineData("DMD<Interaction_Fishing+<BeganFishingIE>d__126::MoveNext>", "Interaction_Fishing")]
+        [InlineData("DMD<MMTools.MMConversation/<Run>d__3::MoveNext>", "MMConversation")]
         [InlineData("OnInteract", null)]
         public void PatchedMethodsKeepTheirOwner(string method, string owner) =>
             Assert.Equal(owner, CutscenePolicy.OwnerFromPatchedName(method));

@@ -38,6 +38,7 @@ namespace GoatOverIP.Core.Net
         StorySync = 66,
         SharedChoice = 67,
         GoatArrival = 68,
+        PartnerView = 69,
 
         SceneChangeNotice = 70,
         WarpToPartnerRequest = 71,
