@@ -45,7 +45,8 @@ namespace GoatOverIP.Plugin.Net
         public event Action<int> OnPeerConnected;
         public event Action<int, string> OnPeerDisconnected;
         public event Action<int, byte[], int> OnPacketReceived;
-        public event Action<string> OnLobbyStatusChanged;
+        /// <summary>The text, and whether it is news to a player who is not looking at the online page.</summary>
+        public event Action<string, bool> OnLobbyStatusChanged;
 
         public SteamP2PTransport(FileLogger log)
         {
@@ -81,7 +82,7 @@ namespace GoatOverIP.Plugin.Net
 
             SteamAPICall_t handle = SteamMatchmaking.CreateLobby(ELobbyType.k_ELobbyTypeFriendsOnly, Math.Max(2, maxClients + 1));
             _lobbyCreatedCall.Set(handle);
-            OnLobbyStatusChanged?.Invoke("Creating Steam Lobby...");
+            OnLobbyStatusChanged?.Invoke("Creating lobby...", false);
             _log.Info("SteamP2PTransport: Creating Friends-Only Steam Lobby...");
             return true;
         }
@@ -119,7 +120,7 @@ namespace GoatOverIP.Plugin.Net
 
             SteamAPICall_t handle = SteamMatchmaking.JoinLobby(lobbyId);
             _lobbyEnterCall.Set(handle);
-            OnLobbyStatusChanged?.Invoke($"Joining Steam Lobby {lobbyId.m_SteamID}...");
+            OnLobbyStatusChanged?.Invoke("Joining lobby...", true);
             _log.Info($"SteamP2PTransport: Joining Steam Lobby {lobbyId.m_SteamID}...");
             return true;
         }
@@ -257,7 +258,7 @@ namespace GoatOverIP.Plugin.Net
             if (ioFailure || param.m_eResult != EResult.k_EResultOK)
             {
                 _log.Error($"SteamP2PTransport: CreateLobby failed ({param.m_eResult}, ioFailure={ioFailure}).");
-                OnLobbyStatusChanged?.Invoke($"Steam Lobby failed ({param.m_eResult})");
+                OnLobbyStatusChanged?.Invoke("Steam could not create a lobby.", true);
                 Stop();
                 return;
             }
@@ -269,7 +270,7 @@ namespace GoatOverIP.Plugin.Net
             SteamMatchmaking.SetLobbyJoinable(_currentLobbyId, true);
 
             _log.Info($"SteamP2PTransport: Lobby created! Code={LobbyCode}");
-            OnLobbyStatusChanged?.Invoke($"Steam Lobby Ready ({LobbyCode})");
+            OnLobbyStatusChanged?.Invoke("Lobby open.", false);
         }
 
         private void OnLobbyEntered(LobbyEnter_t param, bool ioFailure)
@@ -277,7 +278,7 @@ namespace GoatOverIP.Plugin.Net
             if (ioFailure || param.m_EChatRoomEnterResponse != (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess)
             {
                 _log.Error($"SteamP2PTransport: JoinLobby failed (response={param.m_EChatRoomEnterResponse}, ioFailure={ioFailure}).");
-                OnLobbyStatusChanged?.Invoke("Failed to join Steam Lobby");
+                OnLobbyStatusChanged?.Invoke("Could not join the lobby.", true);
                 Stop();
                 return;
             }
@@ -287,14 +288,14 @@ namespace GoatOverIP.Plugin.Net
             if (_hostSteamId == SteamUser.GetSteamID() ||
                 SteamMatchmaking.GetLobbyData(_currentLobbyId, "goip_proto") != ProtocolConstants.ProtocolVersion.ToString())
             {
-                OnLobbyStatusChanged?.Invoke("Lobby unavailable or mod version mismatch");
+                OnLobbyStatusChanged?.Invoke("The lobby is gone, or uses another mod version.", true);
                 Stop();
                 return;
             }
 
             int hostPeerId = EnsurePeerRegistered(_hostSteamId);
             _log.Info($"SteamP2PTransport: Entered lobby {LobbyCode}, host SteamID={_hostSteamId.m_SteamID} (peerId={hostPeerId}).");
-            OnLobbyStatusChanged?.Invoke($"Joined Steam Lobby {LobbyCode}");
+            OnLobbyStatusChanged?.Invoke("Joined the lobby.", false);
             OnPeerConnected?.Invoke(hostPeerId);
         }
 

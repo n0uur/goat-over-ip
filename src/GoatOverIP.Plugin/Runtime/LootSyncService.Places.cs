@@ -191,7 +191,7 @@ namespace GoatOverIP.Plugin.Runtime
             if (outcome != LootOutcome.Granted)
             {
                 if (outcome == LootOutcome.AlreadyTaken) _runtime.ShowToast("Your partner already took that.");
-                else if (outcome == LootOutcome.CannotAfford) _runtime.ShowToast("Your partner just spent that money.");
+                else if (outcome == LootOutcome.CannotAfford) _runtime.ShowToast("Your partner just spent that.");
                 return;
             }
             if (item == null || local == null || !item.gameObject.activeInHierarchy)

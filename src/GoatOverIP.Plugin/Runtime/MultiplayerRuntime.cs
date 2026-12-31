@@ -52,11 +52,15 @@ namespace GoatOverIP.Plugin.Runtime
         private bool _steamInviteRegistered;
         public MultiplayerOverlay Overlay { get; private set; }
         public NativeHud Hud { get; private set; }
+        public OnlineMenu Menu { get; private set; }
+        internal GuestExit Exit { get; private set; }
 
         private readonly SnapshotAssembler _snapshotAssembler = new SnapshotAssembler();
         private int _nextTransferId = 1;
         private int _pendingAck;
         private int _sessionGeneration;
+        // The world of a connection that was lost while it loaded. Nobody completes it, and its loading screen would never end.
+        private bool _abandonedWorld;
         internal AdventureMapSync AdventureMap { get; private set; }
         public SharedChoiceSync SharedChoice { get; private set; }
         public GoatArrival Arrival { get; private set; }
@@ -166,6 +170,9 @@ namespace GoatOverIP.Plugin.Runtime
 
             Hud = gameObject.AddComponent<NativeHud>();
             Hud.Initialize(this);
+            Exit = new GuestExit(this, _log);
+            Menu = gameObject.AddComponent<OnlineMenu>();
+            Menu.Initialize(this, options);
             Overlay = gameObject.AddComponent<MultiplayerOverlay>();
             Overlay.Initialize(this, options);
 
@@ -184,6 +191,7 @@ namespace GoatOverIP.Plugin.Runtime
         public void ShowToast(string message, float durationSeconds = 3.0f)
         {
             _log?.Info($"[TOAST] {message}");
+            if (Menu != null && Menu.Say(message, durationSeconds)) return;
             if (Hud != null && Hud.Notify(message, durationSeconds)) return;
             _toastText = message ?? string.Empty;
             _toastExpiresAt = Time.unscaledTime + durationSeconds;
@@ -198,7 +206,7 @@ namespace GoatOverIP.Plugin.Runtime
 
             if (!_transport.StartHost(port, maxClients: ProtocolConstants.MaxPlayers - 1))
             {
-                Session.StatusMessage = $"Failed to bind UDP port {port}";
+                Session.StatusMessage = $"Could not open port {port}.";
                 _log.Error(Session.StatusMessage);
                 ShowToast(Session.StatusMessage);
                 return false;
@@ -208,12 +216,11 @@ namespace GoatOverIP.Plugin.Runtime
             Session.LocalPlayerId = ProtocolConstants.HostPlayerId;
             Session.LocalPlayerName = OwnName("Lamb");
             Session.Phase = IsInPlayableWorld() ? ConnectionPhase.InGame : ConnectionPhase.Connecting;
-            Session.StatusMessage = $"Hosting on UDP :{port}";
+            Session.StatusMessage = $"Hosting on port {port}";
             Pause.Clear();
             Pause.RegisterPlayer(ProtocolConstants.HostPlayerId);
 
             _log.Info($"Started Host on UDP :{port} (Scene={SceneManager.GetActiveScene().name}, Phase={Session.Phase}).");
-            ShowToast($"Hosting on port {port}");
             return true;
         }
 
@@ -221,7 +228,7 @@ namespace GoatOverIP.Plugin.Runtime
         {
             if (!IsSteamAvailable)
             {
-                ShowToast("Steam is not initialized on this instance.");
+                ShowToast("Steam is not running.");
                 return false;
             }
 
@@ -229,7 +236,7 @@ namespace GoatOverIP.Plugin.Runtime
             SteamP2PTransport steam = CreateSteamTransport();
             if (!steam.StartHost(0, maxClients: ProtocolConstants.MaxPlayers - 1))
             {
-                Session.StatusMessage = "Failed to create Steam Lobby";
+                Session.StatusMessage = "Steam could not create a lobby.";
                 ShowToast(Session.StatusMessage);
                 return false;
             }
@@ -238,10 +245,9 @@ namespace GoatOverIP.Plugin.Runtime
             Session.LocalPlayerId = ProtocolConstants.HostPlayerId;
             Session.LocalPlayerName = OwnName("Lamb");
             Session.Phase = IsInPlayableWorld() ? ConnectionPhase.InGame : ConnectionPhase.Connecting;
-            Session.StatusMessage = "Creating Steam Lobby...";
+            Session.StatusMessage = "Creating lobby...";
             Pause.Clear();
             Pause.RegisterPlayer(ProtocolConstants.HostPlayerId);
-            ShowToast("Creating Steam Lobby...");
             return true;
         }
 
@@ -249,7 +255,7 @@ namespace GoatOverIP.Plugin.Runtime
         {
             if (!IsSteamAvailable)
             {
-                ShowToast("Steam is not initialized on this instance.");
+                ShowToast("Steam is not running.");
                 return false;
             }
 
@@ -257,12 +263,12 @@ namespace GoatOverIP.Plugin.Runtime
             SteamP2PTransport steam = CreateSteamTransport();
             if (!steam.StartClient(lobbyCode))
             {
-                Session.StatusMessage = "Invalid Steam Lobby Code";
+                Session.StatusMessage = "That is not a lobby code.";
                 ShowToast(Session.StatusMessage);
                 return false;
             }
 
-            ConfigureClientSessionMeta("Joining Steam Lobby...");
+            ConfigureClientSessionMeta("Joining lobby...");
             return true;
         }
 
@@ -273,10 +279,10 @@ namespace GoatOverIP.Plugin.Runtime
             SteamP2PTransport steam = CreateSteamTransport();
             if (!steam.JoinLobby(lobbyId))
             {
-                ShowToast("Failed to join Steam invite lobby.");
+                ShowToast("Could not join the lobby.");
                 return false;
             }
-            ConfigureClientSessionMeta("Joining Steam Invite...");
+            ConfigureClientSessionMeta("Joining lobby...");
             return true;
         }
 
@@ -291,7 +297,6 @@ namespace GoatOverIP.Plugin.Runtime
             NetWriter w = new NetWriter(PacketType.ResyncRequest, 8);
             w.WriteByte(Session.LocalPlayerId);
             SendToPeer(Session.HostPeerId, w.ToArray(), DeliveryMode.ReliableOrdered);
-            ShowToast("Requested state resync from Host...");
         }
 
         private void ConfigureClientSessionMeta(string status)
@@ -310,10 +315,10 @@ namespace GoatOverIP.Plugin.Runtime
             steam.OnPeerConnected += HandlePeerConnected;
             steam.OnPeerDisconnected += HandlePeerDisconnected;
             steam.OnPacketReceived += HandlePacketReceived;
-            steam.OnLobbyStatusChanged += status =>
+            steam.OnLobbyStatusChanged += (status, announce) =>
             {
                 if (Session != null) Session.StatusMessage = status;
-                ShowToast(status);
+                if (announce) ShowToast(status);
             };
             _transport = steam;
             return steam;
@@ -335,7 +340,7 @@ namespace GoatOverIP.Plugin.Runtime
             _options.LastJoinIp.Value = ip;
             if (!_transport.StartClient(ip, port))
             {
-                Session.StatusMessage = $"Failed to connect to {ip}:{port}";
+                Session.StatusMessage = $"Could not connect to {ip}:{port}";
                 _log.Error(Session.StatusMessage);
                 ShowToast(Session.StatusMessage);
                 return false;
@@ -350,6 +355,23 @@ namespace GoatOverIP.Plugin.Runtime
             _log.Info($"Connecting Client to {ip}:{port}...");
             ShowToast($"Connecting to {ip}:{port}...");
             return true;
+        }
+
+        /// <summary>The player wants to stop playing together.</summary>
+        public void Leave()
+        {
+            bool toMenu = Exit.InHostsCult;
+            Disconnect("Offline");
+            if (toMenu) Exit.Begin(null);
+        }
+
+        // The other side is gone.
+        private void LoseHost(string reason)
+        {
+            bool toMenu = Exit.InHostsCult;
+            string host = Session.GetPrimaryRemote()?.Name ?? "the host";
+            Disconnect(reason);
+            if (toMenu) Exit.Begin($"The connection to {host} ended.");
         }
 
         public void Disconnect(string reason = "Disconnected")
@@ -450,6 +472,15 @@ namespace GoatOverIP.Plugin.Runtime
             if (partner != null) SendToPeer(partner.PeerId, data, mode);
         }
 
+        // A new cult gets its name only after a while.
+        internal static string CultName(string unnamed) =>
+            string.IsNullOrWhiteSpace(DataManager.Instance?.CultName) ? unnamed : DataManager.Instance.CultName;
+
+        // The game drops a scene change that is asked for during another one, and with it the news that the host's world is
+        // ready. So whoever joins during a loading screen hears from the host once it is over. The connection stays alive.
+        private bool JoiningBehindLoadingScreen => Session.IsClient && MMTransition.IsPlaying && !_abandonedWorld &&
+            Session.Phase != ConnectionPhase.LoadingWorld && Session.Phase != ConnectionPhase.InGame;
+
         // ---------------- UPDATE LOOP ----------------
 
         private void Update()
@@ -475,11 +506,13 @@ namespace GoatOverIP.Plugin.Runtime
                 _options.ApplyWindowPlacementIfRequested();
             }
 
+            Exit.Tick();
             HandleAutoStart();
-            _transport?.Poll();
+            if (!MMTransition.IsPlaying) _abandonedWorld = false;
+            if (!JoiningBehindLoadingScreen) _transport?.Poll();
             if (Session.IsActive && _transport != null && !_transport.IsRunning)
             {
-                Disconnect(Session.StatusMessage);
+                LoseHost(Session.StatusMessage);
                 return;
             }
 
@@ -505,7 +538,7 @@ namespace GoatOverIP.Plugin.Runtime
                 SendSnapshotAck(_pendingAck, ok: true);
                 CultState.EnterWorld();
                 _pendingAck = 0;
-                ShowToast("Joined session! Free-cam active.");
+                ShowToast($"You joined {CultName($"{Session.GetPrimaryRemote()?.Name ?? "your friend"}'s cult")}.");
             }
             WorldSync.ClientTickFollowerInterpolation(dt);
             if (Session.Phase == ConnectionPhase.InGame && Session.HasRemotePlayers)
@@ -805,7 +838,7 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 Session.HostPeerId = peerId;
                 Session.Phase = ConnectionPhase.Handshaking;
-                Session.StatusMessage = "Handshaking with Host...";
+                Session.StatusMessage = "Connecting...";
                 _log.Info($"Connected to Host (peerId={peerId}); sending HandshakeRequest.");
                 byte[] req = PacketBuilder.BuildHandshakeRequest(Plugin.PluginVersion, Session.LocalPlayerName);
                 SendToPeer(peerId, req, DeliveryMode.ReliableOrdered);
@@ -826,14 +859,16 @@ namespace GoatOverIP.Plugin.Runtime
                     CombatSync.Reset();
                     RecomputeAndBroadcastPause();
                     RemotePlayers.DespawnRemoteOnDisconnect();
-                    ShowToast($"{removed.Name} disconnected ({reason})");
-                    Session.StatusMessage = $"Hosting (1/2) - {removed.Name} left";
+                    ShowToast($"{removed.Name} left.");
+                    Session.StatusMessage = "Hosting (1/2)";
                 }
             }
             else if (Session.IsClient)
             {
-                ShowToast($"Disconnected from Host: {reason}");
-                Disconnect($"Disconnected ({reason})");
+                bool joined = Session.Phase == ConnectionPhase.InGame || Session.Phase == ConnectionPhase.LoadingWorld;
+                string text = joined ? "The connection to the host ended." : "Nobody answered. Check the address, and that your friend is hosting.";
+                LoseHost(text);
+                ShowToast(text, 6f);
             }
         }
 
@@ -855,7 +890,7 @@ namespace GoatOverIP.Plugin.Runtime
                         break;
                     case PacketType.HandshakeReject:
                         string rejectReason = r.ReadString();
-                        ShowToast($"Join rejected: {rejectReason}");
+                        ShowToast($"Could not join: {rejectReason}");
                         Disconnect($"Rejected: {rejectReason}");
                         break;
                     case PacketType.SaveSnapshotBegin:
@@ -1022,13 +1057,13 @@ namespace GoatOverIP.Plugin.Runtime
 
             if (protoVersion != ProtocolConstants.ProtocolVersion)
             {
-                SendToPeer(peerId, PacketBuilder.BuildHandshakeReject($"Protocol mismatch: Host v{ProtocolConstants.ProtocolVersion}, Client v{protoVersion}"), DeliveryMode.ReliableOrdered);
+                SendToPeer(peerId, PacketBuilder.BuildHandshakeReject("you both need the same mod version."), DeliveryMode.ReliableOrdered);
                 return;
             }
 
             if (!IsInPlayableWorld())
             {
-                SendToPeer(peerId, PacketBuilder.BuildHandshakeReject("Host is still on the Main Menu. Wait until Host loads a save."), DeliveryMode.ReliableOrdered);
+                SendToPeer(peerId, PacketBuilder.BuildHandshakeReject("the host has not loaded a save yet."), DeliveryMode.ReliableOrdered);
                 return;
             }
 
@@ -1098,7 +1133,7 @@ namespace GoatOverIP.Plugin.Runtime
             }
 
             _log.Info($"Queued snapshot transfer #{transferId}: {split.UncompressedLength} raw -> {split.CompressedLength} gzip bytes across {split.Chunks.Count} chunks.");
-            Session.StatusMessage = $"Syncing save to {info.Name}...";
+            Session.StatusMessage = $"{info.Name} is joining...";
         }
 
         private void ClientHandleHandshakeAccept(int peerId, NetReader r)
@@ -1111,7 +1146,7 @@ namespace GoatOverIP.Plugin.Runtime
 
             Session.LocalPlayerId = assignedId;
             Session.Phase = ConnectionPhase.TransferringSnapshot;
-            Session.StatusMessage = $"Downloading cult save ({sceneName})...";
+            Session.StatusMessage = "Loading the cult...";
 
             Session.AddOrUpdateRemote(new RemotePlayerInfo
             {
@@ -1140,7 +1175,7 @@ namespace GoatOverIP.Plugin.Runtime
 
             _snapshotAssembler.Begin(transferId, compressedLen, totalChunks, crc32);
             Session.Phase = ConnectionPhase.TransferringSnapshot;
-            Session.StatusMessage = $"Receiving save ({totalChunks} chunks, {compressedLen / 1024} KB)...";
+            Session.StatusMessage = "Loading the cult...";
             _log.Info($"Receiving snapshot #{transferId}: {compressedLen} compressed ({uncompressedLen} raw) across {totalChunks} chunks.");
         }
 
@@ -1155,21 +1190,27 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 _log.Error($"Snapshot chunk error: {error}");
                 SendSnapshotAck(transferId, ok: false);
-                ShowToast("Save sync failed! Retrying recommended.");
+                ShowToast("Joining failed. Please try again.");
                 Disconnect("Invalid save snapshot");
                 return;
             }
 
             if (!complete)
             {
-                Session.StatusMessage = $"Receiving save ({SnapshotProgressPercent}%)...";
+                Session.StatusMessage = $"Loading the cult... {SnapshotProgressPercent}%";
                 return;
             }
 
             Session.Phase = ConnectionPhase.LoadingWorld;
-            Session.StatusMessage = $"Loading {_pendingSnapshotScene}...";
+            Session.StatusMessage = "Loading the cult...";
             _log.Info($"Snapshot #{transferId} complete ({rawDecompressed.Length} bytes). Loading world...");
             int generation = _sessionGeneration;
+            if (_abandonedWorld && MMTransition.IsPlaying)
+            {
+                _log.Info("Leaving the unfinished world of the previous connection.");
+                MMTransition.StopCurrentTransition();
+            }
+            _abandonedWorld = false;
 
             bool started = SaveSync.ApplyClientDataManagerSnapshot(
                 rawDecompressed,
@@ -1177,9 +1218,13 @@ namespace GoatOverIP.Plugin.Runtime
                 _pendingSnapshotScene,
                 onSceneReady: () =>
                 {
-                    if (generation != _sessionGeneration || !Session.IsClient) return;
+                    if (generation != _sessionGeneration || !Session.IsClient)
+                    {
+                        _abandonedWorld = true;
+                        return;
+                    }
                     Session.Phase = ConnectionPhase.InGame;
-                    Session.StatusMessage = "Connected (Goat)";
+                    Session.StatusMessage = "Connected";
                     _pendingAck = transferId;
                     Arrival.Expect();
                 });
@@ -1210,8 +1255,8 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 string name = Session.TryGetRemoteByPeer(peerId, out RemotePlayerInfo info) ? info.Name : "Goat";
                 _log.Info($"Client '{name}' finished loading snapshot #{transferId}! Session live.");
-                Session.StatusMessage = $"Hosting (2/2) - {name} connected";
-                ShowToast($"{name} joined the Cult!");
+                Session.StatusMessage = "Hosting (2/2)";
+                ShowToast($"{name} joined {CultName("your cult")}.");
                 RecomputeAndBroadcastPause();
                 WorldSync.HostBroadcastInventorySnapshot(peerId);
                 ResyncSharedGameplay();
@@ -1290,7 +1335,7 @@ namespace GoatOverIP.Plugin.Runtime
             ResyncSharedGameplay();
             WorldSync.HostBroadcastTime();
             WorldSync.HostBroadcastFollowers();
-            SendToPeer(peerId, PacketBuilder.BuildToast("Host sent a fresh world and co-op snapshot."), DeliveryMode.ReliableOrdered);
+            SendToPeer(peerId, PacketBuilder.BuildToast("Up to date."), DeliveryMode.ReliableOrdered);
         }
     }
 }

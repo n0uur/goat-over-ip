@@ -144,8 +144,7 @@ namespace GoatOverIP.Plugin.Runtime
         {
             RemotePlayerInfo partner = ActivePartner;
             if (partner == null || IsInTemple(partner)) return false;
-            if (IsMine(Temple.ActiveProposal)) _showToast?.Invoke($"Waiting for {partner.Name} to come to the Temple.");
-            else Propose(atDoor: false);
+            if (!IsMine(Temple.ActiveProposal)) Propose(atDoor: false);
             return true;
         }
 
@@ -176,7 +175,7 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 Temple.Clear();
                 if (waiting.AtDoor) EnterTemple();
-                else _showToast?.Invoke("You are both here. Use the altar to begin.");
+                else _showToast?.Invoke("Use the altar to begin.");
                 return;
             }
             PlayerFarming player = Plugin.Runtime.RemotePlayers.LocalPlayer;
@@ -220,7 +219,6 @@ namespace GoatOverIP.Plugin.Runtime
             if (proposal == null || (accepted && IsMine(proposal))) return;
             Answer(proposal, accepted);
             if (accepted) MoveLocalPlayerToChurch();
-            else _showToast?.Invoke(IsMine(proposal) ? "You are not waiting any more." : "You stay here, and so does your partner.");
         }
 
         public void HandleTempleResponse(NetReader r)
@@ -232,9 +230,9 @@ namespace GoatOverIP.Plugin.Runtime
             if (proposal == null || proposal.ProposerPlayerId != proposer) return;
             CrusadeProposalOutcome outcome = Temple.HandleResponse(proposalId, accepted);
             if (outcome == CrusadeProposalOutcome.Accepted && proposal.AtDoor) EnterTemple();
-            else if (outcome == CrusadeProposalOutcome.Accepted) _showToast?.Invoke("Your partner is on the way. Use the altar when you are both here.");
+            else if (outcome == CrusadeProposalOutcome.Accepted) _showToast?.Invoke("Your partner is on the way.");
             else if (outcome == CrusadeProposalOutcome.Declined)
-                _showToast?.Invoke(IsMine(proposal) ? "Your partner does not want to go. Nobody does." : "Your partner is not waiting any more.");
+                _showToast?.Invoke(IsMine(proposal) ? "Your partner does not want to go." : "Your partner stopped waiting.");
         }
 
         // Every TempleCeremonySync packet, from either side.
@@ -298,7 +296,7 @@ namespace GoatOverIP.Plugin.Runtime
             if (!_session.IsActive || _session.Phase != ConnectionPhase.InGame) return false;
             if (LocationManager.LocationIsDungeon(PlayerFarming.Location))
             {
-                _showToast?.Invoke("Cannot warp during a Crusade.");
+                _showToast?.Invoke("Not during a crusade.");
                 return false;
             }
 
@@ -308,7 +306,7 @@ namespace GoatOverIP.Plugin.Runtime
             FollowerLocation partnerLoc = (FollowerLocation)partner.Location;
             if (LocationManager.LocationIsDungeon(partnerLoc))
             {
-                _showToast?.Invoke("Partner is currently inside a Crusade.");
+                _showToast?.Invoke("Your partner is on a crusade.");
                 return false;
             }
 
@@ -327,7 +325,7 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 _pendingWarpToPartnerAfterSceneLoad = true;
                 MoveLocalPlayerIntoBuilding(partnerLoc);
-                _showToast?.Invoke($"Moving to {partner.Name} ({partnerLoc})...");
+                _showToast?.Invoke($"Going to {partner.Name}...");
                 return true;
             }
 
@@ -338,7 +336,7 @@ namespace GoatOverIP.Plugin.Runtime
                 {
                     _pendingEnterLocationAfterSceneLoad = partnerLoc;
                 }
-                _showToast?.Invoke($"Traveling to {partner.Name} ({partnerLoc})...");
+                _showToast?.Invoke($"Going to {partner.Name}...");
                 MMTransition.Play(MMTransition.TransitionType.ChangeRoomWaitToResume, MMTransition.Effect.BlackFade, targetScene, 1f, string.Empty, null);
                 return true;
             }
@@ -505,7 +503,7 @@ namespace GoatOverIP.Plugin.Runtime
                 case CeremonyMessage.Denied:
                     if (r.ReadInt32() != _waitingFor) break;
                     _waitingFor = 0;
-                    _toast?.Invoke("The altar cannot be used for this right now.");
+                    _toast?.Invoke("Not possible right now.");
                     break;
                 case CeremonyMessage.Finished:
                     if (r.ReadInt32() == _waitingFor) _waitingFor = 0;

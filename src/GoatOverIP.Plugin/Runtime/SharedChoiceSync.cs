@@ -271,10 +271,32 @@ namespace GoatOverIP.Plugin.Runtime
             if (index != NoCard && index != Selected(_mirror))
                 navigator.NavigateToNew(index == 0 ? Button1(_mirror) : Button2(_mirror));
 
+            // The buttons themselves belong to the partner here, so a click never reaches them.
+            if (Application.isFocused && Input.GetMouseButtonDown(0))
+            {
+                int clicked = CardAt(Input.mousePosition);
+                if (clicked != NoCard) Ask(clicked);
+                return;
+            }
             float axis = InputManager.UI.GetHorizontalAxis(Local);
             if (Mathf.Abs(axis) < AskThreshold) return;
             bool firstIsLeft = Card1(_mirror).transform.position.x <= Card2(_mirror).transform.position.x;
             Ask(axis < 0f == firstIsLeft ? 0 : 1);
+        }
+
+        /// <summary>Which card lies at a point of the screen.</summary>
+        internal int CardAt(Vector2 point)
+        {
+            if (_mirror == null) return NoCard;
+            Canvas canvas = _mirror.GetComponentInParent<Canvas>();
+            Camera camera = canvas == null || canvas.rootCanvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.rootCanvas.worldCamera;
+            for (int index = 0; index < 2; index++)
+            {
+                Component card = index == 0 ? (Component)Card1(_mirror) : Card2(_mirror), button = index == 0 ? Button1(_mirror) : Button2(_mirror);
+                foreach (Component area in new[] { button, card })
+                    if (area != null && area.transform is RectTransform rect && RectTransformUtility.RectangleContainsScreenPoint(rect, point, camera)) return index;
+            }
+            return NoCard;
         }
 
         /// <summary>Tells the choosing player which card this player would like.</summary>
@@ -320,7 +342,7 @@ namespace GoatOverIP.Plugin.Runtime
             }
             FreezeLocal();
             _log.Info($"[CHOICE] Watching the partner choose between {choice.First.Card} and {choice.Second.Card}.");
-            _runtime.ShowToast($"{PartnerName} is choosing. Press left or right to ask for a card.", ToastSeconds);
+            _runtime.ShowToast($"{PartnerName} is choosing. Pick a card to ask for it.", ToastSeconds);
         }
 
         private static TarotCards.TarotCard Native(LootCard card) =>

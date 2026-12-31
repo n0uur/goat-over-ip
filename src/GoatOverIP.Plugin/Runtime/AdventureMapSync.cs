@@ -102,7 +102,7 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 service.Publish(node, ActionKind.Ask);
                 node.Punch();
-                service._runtime.ShowToast("You asked to go here. The host decides.");
+                service._runtime.ShowToast("The host decides.");
                 return false;
             }
             var blueprint = node.NodeBlueprint;
@@ -252,7 +252,7 @@ namespace GoatOverIP.Plugin.Runtime
             if (choice.Kind == ActionKind.Ask)
             {
                 node.Punch();
-                _runtime.ShowToast($"{_runtime.Session.GetPrimaryRemote()?.Name ?? "Your partner"} would like to go here.");
+                _runtime.ShowToast($"{_runtime.Session.GetPrimaryRemote()?.Name ?? "Your partner"} wants to go here.");
                 return;
             }
             if (node.MapNode.blueprint.name != choice.Blueprint)

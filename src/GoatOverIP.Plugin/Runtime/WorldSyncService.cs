@@ -164,7 +164,7 @@ namespace GoatOverIP.Plugin.Runtime
             if (!InventorySnapshot.CanApply(current, Inventory.GetItemByType(itemType)?.QuantityReserved ?? 0, delta, reserved))
             {
                 // Atomic spend validation: reject overspend and re-sync exact authoritative quantity to Client.
-                _sendToPeer(peerId, PacketBuilder.BuildToast("Not enough shared resources!"), DeliveryMode.ReliableOrdered);
+                _sendToPeer(peerId, PacketBuilder.BuildToast("Your partner just spent that."), DeliveryMode.ReliableOrdered);
                 SendQuantity(itemType);
                 return;
             }

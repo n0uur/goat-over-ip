@@ -125,7 +125,7 @@ namespace GoatOverIP.Plugin.Runtime
                 else if (!_told && now - _since > TellAfter)
                 {
                     _told = true;
-                    _runtime.ShowToast($"{_runtime.Session.GetPrimaryRemote()?.Name ?? "Your partner"} is busy and will summon you in a moment.");
+                    _runtime.ShowToast($"{_runtime.Session.GetPrimaryRemote()?.Name ?? "Your partner"} will summon you in a moment.");
                 }
                 return;
             }

@@ -12,7 +12,7 @@ namespace GoatOverIP.Plugin.UI
         private MultiplayerRuntime _runtime;
         private LaunchOptions _options;
 
-        private bool _panelVisible = true, _wasPlaying;
+        private bool _panelVisible, _wasPlaying, _asked;
         private bool _useSteamMode = true;
         private string _ipInput = "127.0.0.1";
         private string _portInput = ProtocolConstants.DefaultPort.ToString();
@@ -28,7 +28,7 @@ namespace GoatOverIP.Plugin.UI
         {
             _runtime = runtime;
             _options = options;
-            _panelVisible = options.ShowOverlayOnStart.Value;
+            _panelVisible = false;
             _ipInput = string.IsNullOrEmpty(options.AutoIp) ? "127.0.0.1" : options.AutoIp;
             _portInput = options.AutoPort.ToString();
             _useSteamMode = !options.DisableSteam;
@@ -39,7 +39,10 @@ namespace GoatOverIP.Plugin.UI
             if (_options != null && Input.GetKeyDown(_options.ToggleUiKey.Value))
             {
                 _panelVisible = !_panelVisible;
+                _asked = true;
             }
+            // The game's own menus lead to the same things. The panel comes by itself only when they fail.
+            if (!_asked && _runtime?.Menu != null && !_wasPlaying) _panelVisible = !_runtime.Menu.Available && _options.ShowOverlayOnStart.Value;
         }
 
         private void EnsureStyles()
@@ -78,9 +81,9 @@ namespace GoatOverIP.Plugin.UI
             if (_runtime == null || _runtime.Session == null) return;
             EnsureStyles();
 
-            DrawToast();
-            // The game has no HUD yet.
-            if (_runtime.Hud == null || !_runtime.Hud.Ready)
+            // Only when the game's own look cannot be had.
+            if (!_runtime.Menu.Available || _runtime.Hud.Failed) DrawToast();
+            if (_runtime.Hud.Failed)
             {
                 DrawPauseBanner();
                 DrawCrusadeRoomAndTempleBanners();
@@ -91,12 +94,13 @@ namespace GoatOverIP.Plugin.UI
             if (playing && !_wasPlaying && _runtime.Arrival.Over)
             {
                 _wasPlaying = true;
-                if (_panelVisible) _runtime.ShowToast($"Press {_options.ToggleUiKey.Value} for the connection panel.", 5f);
+                if (_panelVisible && !_runtime.Menu.Available) _runtime.ShowToast($"Press {_options.ToggleUiKey.Value} for the connection panel.", 5f);
                 _panelVisible = false;
             }
             else if (!playing) _wasPlaying = false;
 
             if (!_panelVisible && playing) return;
+            if (!_panelVisible && _runtime.Menu.Available) return;
             if (!_panelVisible)
             {
                 GUI.Box(new Rect(10, 10, 210, 26), $"GoIP [{_options.ToggleUiKey.Value}]: {_runtime.Session.StatusMessage}", _badgeStyle);
@@ -161,7 +165,7 @@ namespace GoatOverIP.Plugin.UI
                             _runtime.StartClientSteam(_lobbyCodeInput);
                         }
                         GUILayout.EndHorizontal();
-                        GUILayout.Label("Or accept a Steam Friend invite anytime!", _labelStyle);
+                        GUILayout.Label("Or accept a Steam invite.", _labelStyle);
                     }
                 }
                 else
@@ -190,7 +194,7 @@ namespace GoatOverIP.Plugin.UI
                         }
                     }
                     GUILayout.EndHorizontal();
-                    GUILayout.Label("Host: load your save first, then click Host.", _labelStyle);
+                    GUILayout.Label("To host, load your save first.", _labelStyle);
                 }
             }
             else
@@ -217,7 +221,7 @@ namespace GoatOverIP.Plugin.UI
                     if (GUILayout.Button("Copy Lobby Code"))
                     {
                         GUIUtility.systemCopyBuffer = lobbyCode;
-                        _runtime.ShowToast("Lobby code copied to clipboard!");
+                        _runtime.ShowToast("Lobby code copied.");
                     }
                     if (GUILayout.Button("Invite Friend"))
                     {
@@ -243,7 +247,7 @@ namespace GoatOverIP.Plugin.UI
                 }
                 if (GUILayout.Button("Disconnect", GUILayout.Width(82)))
                 {
-                    _runtime.Disconnect("User disconnected");
+                    _runtime.Leave();
                 }
                 GUILayout.EndHorizontal();
             }
@@ -288,7 +292,7 @@ namespace GoatOverIP.Plugin.UI
             if (gate != null)
             {
                 bool mine = gate.ProposerPlayerId == me;
-                DrawWait(mine ? $"Waiting for {partner} at the crusade gate" : $"{gate.ProposerName} is waiting at the crusade gate. Meet there to go.",
+                DrawWait(mine ? $"Waiting for {partner} at the crusade gate" : $"{gate.ProposerName} is waiting at the crusade gate",
                     mine ? "Stop waiting" : "Decline", null, () => crusade.RespondToActiveProposal(accepted: false));
                 return;
             }
@@ -319,7 +323,7 @@ namespace GoatOverIP.Plugin.UI
             if (s.PausedMask != 0 && !s.WorldFrozenByPause)
             {
                 Rect banner = new Rect((Screen.width - 340f) * 0.5f, Screen.height - 46f, 340f, 30f);
-                GUI.Box(banner, "World running (both players must pause to freeze)", _badgeStyle);
+                GUI.Box(banner, "The world stops when you both pause", _badgeStyle);
             }
         }
     }

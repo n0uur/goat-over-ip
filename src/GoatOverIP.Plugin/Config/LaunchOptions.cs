@@ -49,7 +49,7 @@ namespace GoatOverIP.Plugin.Config
             opts.ToggleUiKey = config.Bind("UI", "ToggleOverlayKey", KeyCode.F8,
                 "Hotkey to show/hide the Goat over IP overlay.");
             opts.ShowOverlayOnStart = config.Bind("UI", "ShowOverlayOnStart", true,
-                "Show the compact Goat over IP bar on startup.");
+                "Show the Goat over IP panel by itself when the game's menus cannot be used.");
 
             opts.AutoPort = opts.DefaultPort.Value;
             opts.AutoIp = opts.LastJoinIp.Value;

@@ -21,7 +21,7 @@ namespace GoatOverIP.Plugin.UI
     {
         internal const string TextKey = "GoatOverIP/Text";
         private const int SlowPing = 300;
-        private const float SamePause = 1f;
+        private const float SamePause = 1f, LoadingTime = 6f;
 
         private static readonly AccessTools.FieldRef<HUD_Manager, Indicator> PromptTemplate = AccessTools.FieldRefAccess<HUD_Manager, Indicator>("indicator");
         private static readonly AccessTools.FieldRef<NotificationCentre, NotificationGeneric> NoteTemplate =
@@ -40,6 +40,8 @@ namespace GoatOverIP.Plugin.UI
 
         /// <summary>The game's prompt is there to be copied. Until then the debug panel shows everything.</summary>
         public bool Ready => _question != null && _question.Alive;
+        /// <summary>The game's prompt could not be used, so somebody else has to show things.</summary>
+        internal bool Failed => _failed;
 
         public void Initialize(MultiplayerRuntime runtime) => _runtime = runtime;
 
@@ -51,7 +53,14 @@ namespace GoatOverIP.Plugin.UI
         /// <summary>False when the game has nothing to show it with.</summary>
         public bool Notify(string text, float seconds)
         {
-            if (!Ready || string.IsNullOrEmpty(text)) return false;
+            if (_failed || string.IsNullOrEmpty(text)) return false;
+            if (!Ready)
+            {
+                // Still loading. It is shown as soon as there is something to show it with.
+                _text = text;
+                _textUntil = Time.unscaledTime + Mathf.Max(seconds, LoadingTime);
+                return true;
+            }
             if (text == _lastNote && Time.unscaledTime - _lastNoteAt < SamePause) return true;
             _lastNote = text;
             _lastNoteAt = Time.unscaledTime;
@@ -162,7 +171,7 @@ namespace GoatOverIP.Plugin.UI
 
         private bool Build()
         {
-            if (_failed || HUD_Manager.Instance == null || PlayerFarming.Instance == null || _runtime.RemotePlayers.LocalPlayer == null) return false;
+            if (_failed || HUD_Manager.Instance == null || PlayerFarming.Instance == null) return false;
             try
             {
                 Indicator template = PromptTemplate(HUD_Manager.Instance);

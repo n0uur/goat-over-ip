@@ -716,7 +716,7 @@ namespace GoatOverIP.Plugin.Runtime
             RemoveLocal(BrainOf(data), StructureRemovalFlags.None);
             if (judgement.Verdict != StructureVerdict.Blocked) return;
             if (paid) _refunds.Add(type);
-            if (paid) _runtime.ShowToast($"{_runtime.Session.GetPrimaryRemote()?.Name} was faster. You got your materials back.");
+            if (paid) _runtime.ShowToast($"{_runtime.Session.GetPrimaryRemote()?.Name} was faster. Materials returned.");
         }
 
         private void ClientReconcile(FollowerLocation location, StructureManifestEntry[] entries)
