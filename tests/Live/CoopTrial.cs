@@ -64,7 +64,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         var cards = new Harmony("com.n0uur.goatoverip.trial");
         cards.Patch(AccessTools.Method(typeof(UnityEngine.Object), nameof(UnityEngine.Object.Destroy), new[] { typeof(UnityEngine.Object) }), new HarmonyMethod(typeof(CoopTrial), nameof(NoteCardGone)));
         cards.Patch(AccessTools.Method(typeof(PickUp), nameof(PickUp.PickMeUp)), new HarmonyMethod(typeof(CoopTrial), nameof(NoteCardTaken)));
-        if (Only("dlc")) PretendWithoutWoolhaven();
+        if (Only("dlc") || Only("wedding")) PretendWithoutWoolhaven();
         MP.Runtime.StartCoroutine(Run());
     }
 
@@ -492,8 +492,9 @@ public sealed partial class CoopTrial : BaseUnityPlugin
             yield break;
         }
         // GOIP_COOP_ONLY=join ends when the Goat has arrived, =cult when both are back from the Temple.
-        if (Only("join") || Only("cult") || Only("ceremony"))
+        if (Only("join") || Only("cult") || Only("ceremony") || Only("wedding"))
         {
+            if (Only("wedding")) yield return WoolhavenDecorations();
             yield return CheckMarker();
             if (Only("cult")) yield return AnnounceRecruit();
             if (Only("cult")) yield return AnnounceItems();
@@ -745,6 +746,20 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         yield return new WaitUntil(() => Partner("met"));
     }
 
+    // Now and then the game never offers a newcomer to the one next to them. This is everything it looks at.
+    private string WhyNoPrompt(Interaction item)
+    {
+        Interactor hand = Local.interactor;
+        var seen = (HashSet<Interaction>)AccessTools.Field(typeof(Interactor), "allVisibleInteractions").GetValue(null);
+        string others = string.Join(",", seen.Where(one => one != null && Vector3.Distance(one.transform.position, Local.transform.position) < one.ActivateDistance)
+            .Select(one => $"{one.GetType().Name}/{one.PriorityWeight}/'{one.Label}'"));
+        return $"No prompt for the newcomer: on={hand.isActiveAndEnabled} onScreen={Local.IsPlayerWithinScreenView()} culling={Interactor.UseInteractionCulling} visible={seen.Contains(item)} active={item.isActiveAndEnabled} " +
+            $"interactable={item.Interactable} label='{item.Label}' activating={Traverse.Create(item).Field("Activating").GetValue<bool>()} triggered={Traverse.Create(item).Field("triggered").GetValue<bool>()} " +
+            $"distance={Vector3.Distance(item.transform.position + item.ActivatorOffset, Local.transform.position):F2} of {item.ActivateDistance} me={Local.transform.position} it={item.transform.position} " +
+            $"mine={hand.CurrentInteraction} partner={Remote.interactor?.CurrentInteraction} ready={AccessTools.Method(typeof(Interactor), "IsInStateToInteract").Invoke(hand, null)} state={Local.state.CURRENT_STATE} " +
+            $"walking={PlayerFarming.AnyPlayerGotoAndStopping()} bars={LetterBox.IsPlaying} carries={Local.PickedUpFollower} places={PlacementObject.Instance != null} near={others}";
+    }
+
     // Both players indoctrinate a different newcomer at the same time, and one builds while the other's menu is open.
     private IEnumerator Base()
     {
@@ -821,7 +836,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         int id = mine.Follower.Brain.Info.ID;
         Local.transform.position = mine.transform.position + new Vector3(0f, -0.5f);
         CameraFollowTarget.Instance.SnapTo(Local.transform.position);
-        yield return new WaitUntil(() => Local.interactor.CurrentInteraction == mine);
+        yield return Within(20f, () => Local.interactor.CurrentInteraction == mine, () => WhyNoPrompt(mine));
         MP.Log.Info($"[trial] asks for newcomer {id}: focus {MP.Runtime.InteractionSync.LocalFocus.Component}, partner {MP.Runtime.InteractionSync.RemoteFocus.Component}, state {Local.state.CURRENT_STATE}, walking {PlayerFarming.AnyPlayerGotoAndStopping()}, black bars {LetterBox.IsPlaying}, scene {MP.Runtime.NativeSequencePlaying}");
         AccessTools.Method(typeof(Interactor), "Interact").Invoke(Local.interactor, new object[] { mine });
         float started = Time.realtimeSinceStartup;
@@ -944,6 +959,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         Mark("temple");
         yield return new WaitUntil(() => Partner("temple"));
         if (Only("ceremony")) yield return Ceremonies();
+        else if (Only("wedding")) yield return Weddings();
         else
         {
             yield return AltarMenu(hostOpens: true);

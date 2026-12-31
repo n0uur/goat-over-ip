@@ -28,7 +28,8 @@ public sealed partial class CoopTrial
         {
             DataManager cult = DataManager.Instance;
             cult.CultName = "The Trial";
-            if (!Only("cult") && !Only("ceremony")) return;
+            if (Only("wedding")) GiveShrineGifts(cult);
+            if (!Only("cult") && !Only("ceremony") && !Only("wedding")) return;
             // Everything the altar can offer.
             cult.FirstDoctrineStone = cult.HasOnboardedCultLevel = true;
             cult.Doctrine_WorkWorship_Level = cult.Doctrine_Food_Level = 1;

@@ -35,11 +35,13 @@ public sealed partial class CoopTrial
 
     private static object Waiting => MP.Runtime.CrusadeSync.Coordinator.ActiveProposal;
 
-    private static IEnumerator Within(float seconds, Func<bool> done, string otherwise)
+    private static IEnumerator Within(float seconds, Func<bool> done, string otherwise) => Within(seconds, done, () => otherwise);
+
+    private static IEnumerator Within(float seconds, Func<bool> done, Func<string> otherwise)
     {
         for (float end = Time.realtimeSinceStartup + seconds; !done();)
         {
-            if (Time.realtimeSinceStartup > end) throw new Exception(otherwise);
+            if (Time.realtimeSinceStartup > end) throw new Exception(otherwise());
             yield return null;
         }
     }
