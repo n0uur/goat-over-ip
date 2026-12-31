@@ -173,6 +173,8 @@ namespace GoatOverIP.Plugin.Runtime
                 goat.SetSkin();
                 PlayerFarming.RefreshPlayersCount();
                 CoopManager.Instance.OnPlayerJoined?.Invoke();
+                // As the game does for a player who joins: the hearts of both begin outside of the screen.
+                if (_session.IsClient && EncounterSyncService.InDungeon && HUD_Manager.Instance != null) HUD_Manager.Instance.Show(0, Force: true);
 
                 _log.Info($"Spawned Goat avatar synchronously [Role={_session.Role}, PlayersCount={PlayerFarming.players.Count}, Pos={spawnPos:F1}].");
             }

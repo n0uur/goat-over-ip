@@ -494,6 +494,8 @@ namespace GoatOverIP.Plugin.Runtime
         internal void AfterArrival(BiomeGenerator biome)
         {
             biome.DoSpawnDemons();
+            // The arrival ends with hearts, weapons and map sliding in. Without it they stay outside of the screen.
+            HUD_Manager.Instance.Show(0, Force: true);
             Door entrance = Door.GetEntranceDoor();
             if (entrance == null) return;
             MMRoomGeneration.GenerateRoom.Instance.LockEntranceBehindPlayer = true;

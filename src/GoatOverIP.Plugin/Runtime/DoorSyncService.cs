@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using GoatOverIP.Core.Net;
 using GoatOverIP.Core.Session;
+using HarmonyLib;
 using MMBiomeGeneration;
 using MMTools;
 using UnityEngine;
@@ -279,8 +280,10 @@ namespace GoatOverIP.Plugin.Runtime
                 _applyingCompletion = true;
                 try { RoomLockController.RoomCompleted(state.WasCombatRoom, state.DoorsDown); }
                 finally { _applyingCompletion = false; }
+                _clearedHere.Add(room);
                 _log.Info($"[Doors] Replayed native completion visit={_visit.Sequence}, combat={state.WasCombatRoom}, doorsDown={state.DoorsDown}.");
             }
+            else if (state.RoomCompleted && _clearedHere.Add(room)) QuietRoom();
             _state = state;
             room.Completed = state.RoomCompleted;
             foreach (Door door in Door.Doors)
@@ -308,6 +311,27 @@ namespace GoatOverIP.Plugin.Runtime
             }
             RoomLockController.DoorsOpen = state.DoorsOpen;
             CoopManager.PreventWeaponSpawn = state.PreventWeaponSpawn;
+        }
+
+        // Rooms whose end this machine has seen or caught up with.
+        private readonly HashSet<BiomeRoom> _clearedHere = new HashSet<BiomeRoom>();
+
+        // Traps switch themselves off when their room is announced as cleared, which somebody who joins later has missed. Only they are
+        // told: objectives, relics and rewards belong to the players who were there.
+        private void QuietRoom()
+        {
+            int told = 0;
+            if (AccessTools.Field(typeof(RoomLockController), nameof(RoomLockController.OnRoomCleared)).GetValue(null) is Delegate cleared)
+                foreach (Delegate listener in cleared.GetInvocationList())
+                {
+                    if (!(listener.Target is MonoBehaviour item) || item == null || !item.isActiveAndEnabled) continue;
+                    string kind = item.GetType().Name;
+                    if (!kind.StartsWith("Trap", StringComparison.Ordinal) && !kind.StartsWith("Hazard", StringComparison.Ordinal) && kind != nameof(FleshRockChild)) continue;
+                    try { listener.DynamicInvoke(); }
+                    catch (Exception e) { _log.Warn($"[Doors] {kind} did not switch off: {e.InnerException?.Message ?? e.Message}"); }
+                    told++;
+                }
+            _log.Info($"[Doors] The room was cleared before this player came; {told} traps switched off.");
         }
 
         private void AcknowledgeRoom()
