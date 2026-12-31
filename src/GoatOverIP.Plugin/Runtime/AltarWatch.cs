@@ -78,6 +78,8 @@ namespace GoatOverIP.Plugin.Runtime
         private UIMenuBase _copy;
         private Page _copyPage;
         private int _copyId, _bought, _doneId;
+        private double _doneAt;
+        private const double LongestExit = 3.0;
         private UIMenuBase _shared;
         private bool _opening;
         private PlayerFarming _inputBefore;
@@ -301,6 +303,8 @@ namespace GoatOverIP.Plugin.Runtime
         {
             // A copy that was confirmed closes by itself, like the menu it shows.
             if (!ReferenceEquals(_copy, null) && (_copy == null || !_copy.gameObject.activeInHierarchy)) Close(immediate: true);
+            // Somebody has bought what the card in the middle offers. The menu then leaves in a way of its own, and any other would show it leave twice.
+            if (_copy != null && together && !MMTransition.IsPlaying && _copyId == _doneId && Now - _doneAt < LongestExit) return;
             bool wanted = together && _view.Page != Page.None && _view.Id != _doneId && Now - _viewAt < Silence && !MMTransition.IsPlaying;
             if (_copy == null)
             {
@@ -309,7 +313,8 @@ namespace GoatOverIP.Plugin.Runtime
             }
             if (!wanted || _view.Page != _copyPage || _view.Id != _copyId)
             {
-                Close(immediate: wanted);
+                // One menu fades while the next one opens, as it does for whoever chooses. Only to the cult upgrades the game cuts over.
+                Close(immediate: wanted && _copyPage == Page.Altar && _view.Page == Page.CultUpgrades);
                 return;
             }
             UINavigatorNew navigator = MonoSingleton<UINavigatorNew>.Instance;
@@ -580,7 +585,11 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 if (_view.Held == Accepted && _view.Confirm == confirm)
                 {
-                    if (_window == null) _doneId = _copyId;
+                    if (_window == null)
+                    {
+                        _doneId = _copyId;
+                        _doneAt = Now;
+                    }
                     ShownHold = 1f;
                     yield break;
                 }

@@ -878,7 +878,7 @@ namespace GoatOverIP.Plugin.Runtime
                 case UIFollowerSelectMenuController followers:
                     if (value < 0) FollowerMenuCancelled.SetValue(followers, true);
                     else followers.OnFollowerSelected?.Invoke(followers.FollowerSelectEntries.Find(entry => entry.FollowerInfo.ID == value).FollowerInfo);
-                    followers.Hide(immediate: true);
+                    followers.Hide();
                     break;
                 case UIUpgradePlayerTreeMenuController tree:
                 {
@@ -899,7 +899,7 @@ namespace GoatOverIP.Plugin.Runtime
                         WheelFinalized.SetValue(wheel, true);
                         wheel.OnItemChosen?.Invoke((SermonCategory)value);
                     }
-                    wheel.Hide(immediate: true);
+                    wheel.Hide();
                     break;
             }
         }
