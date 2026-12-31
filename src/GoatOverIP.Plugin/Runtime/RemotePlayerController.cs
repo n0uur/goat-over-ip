@@ -93,6 +93,13 @@ namespace GoatOverIP.Plugin.Runtime
             }
         }
 
+        internal void SpawnGoat()
+        {
+            _spawnRequested = false;
+            TrySpawnGoatAvatar();
+            RefreshPlayerReferences();
+        }
+
         private void TrySpawnGoatAvatar()
         {
             if (CoopManager.Instance == null || PlayerFarming.players == null || PlayerFarming.players.Count == 0)

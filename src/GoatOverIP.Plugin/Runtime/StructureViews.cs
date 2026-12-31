@@ -108,6 +108,20 @@ namespace GoatOverIP.Plugin.Runtime
             return null;
         }
 
+        // An object that is switched off, as the whole cult is for a player who is elsewhere, does not hear of its removal. It would
+        // stand there until something switches it on and it notices.
+        internal static int DropUnseen(StructuresData gone)
+        {
+            int dropped = 0;
+            foreach (Structure view in Resources.FindObjectsOfTypeAll<Structure>())
+            {
+                if (view == null || !view.gameObject.scene.IsValid() || view.isActiveAndEnabled || !ReferenceEquals(view.Structure_Info, gone)) continue;
+                dropped++;
+                UnityEngine.Object.Destroy(view.gameObject);
+            }
+            return dropped;
+        }
+
         // Fields is null when the whole record was replaced.
         internal static void Refresh(StructureBrain brain, HashSet<string> fields, bool host)
         {

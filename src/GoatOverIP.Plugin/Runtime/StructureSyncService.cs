@@ -809,6 +809,7 @@ namespace GoatOverIP.Plugin.Runtime
             }
             if (view != null && !brain.Data.IsObstruction && HasTile(brain.Data)) view.UpdateGraphBounds(false);
             brain.Remove();
+            if (view == null) StructureViews.DropUnseen(brain.Data);
         }
 
         private void ApplyMove(StructuresData data, StructureMove move)

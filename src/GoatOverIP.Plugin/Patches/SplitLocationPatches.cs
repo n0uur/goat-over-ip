@@ -75,11 +75,20 @@ namespace GoatOverIP.Plugin.Patches
         private static bool TeleportIn(Interaction_BaseTeleporter __instance)
         {
             MultiplayerRuntime runtime = Plugin.Runtime;
-            if (runtime?.SaveSync == null || !runtime.SaveSync.JoinsAtHome) return true;
+            if (runtime?.SaveSync == null || !runtime.SaveSync.JoinsAtHome) return HomeComing.BeforeTeleportIn(__instance);
             runtime.SaveSync.JoinsAtHome = false;
             if (!runtime.Session.IsClient) return true;
             __instance.StartCoroutine(AppearAtHome());
             return false;
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(Interaction_BaseTeleporter), "SpawnPlayerIE")]
+        private static bool SpawnPlayerIE(PlayerFarming playerFarming, ref IEnumerator __result) => HomeComing.BeforeArrival(playerFarming, ref __result);
+
+        [HarmonyPostfix, HarmonyPatch(typeof(Interaction_BaseTeleporter), "HandleAnimationStateEvent")]
+        private static void Burst(Interaction_BaseTeleporter __instance, Spine.Event e)
+        {
+            if (e.Data.Name == "warp-in-burst_start") HomeComing.AfterBurst(__instance);
         }
 
         // What the native routine leaves behind, without the show and the questions, which are the host's.

@@ -54,6 +54,7 @@ namespace GoatOverIP.Plugin.Runtime
         public NativeHud Hud { get; private set; }
         public OnlineMenu Menu { get; private set; }
         internal GuestExit Exit { get; private set; }
+        private PartnerElsewhere _elsewhere;
 
         private readonly SnapshotAssembler _snapshotAssembler = new SnapshotAssembler();
         private int _nextTransferId = 1;
@@ -171,6 +172,7 @@ namespace GoatOverIP.Plugin.Runtime
             Hud = gameObject.AddComponent<NativeHud>();
             Hud.Initialize(this);
             Exit = new GuestExit(this, _log);
+            _elsewhere = new PartnerElsewhere(this);
             Menu = gameObject.AddComponent<OnlineMenu>();
             Menu.Initialize(this, options);
             Overlay = gameObject.AddComponent<MultiplayerOverlay>();
@@ -488,6 +490,7 @@ namespace GoatOverIP.Plugin.Runtime
         {
             Application.runInBackground = true;
             MacFrameWatch.Frame();
+            if (Session != null && Session.IsActive) HomeComing.Track(Session);
 
             // Register global Steam Friend Invite listener once Steam initializes.
             if (!_steamInviteRegistered && IsSteamAvailable)
@@ -649,6 +652,7 @@ namespace GoatOverIP.Plugin.Runtime
 
         private void LateUpdate()
         {
+            _elsewhere?.LateTick();
             if (Session != null && Session.IsActive && Session.Phase == ConnectionPhase.InGame)
             {
                 // Enforce non-blocking local menus & dual-pause policy:
@@ -665,6 +669,7 @@ namespace GoatOverIP.Plugin.Runtime
             }
             SharedSlowMotion.LateTick(this);
             Patches.CameraPatches.LateTick(this);
+            HomeComing.WatchPartner();
         }
 
         private void HandleAutoStart()

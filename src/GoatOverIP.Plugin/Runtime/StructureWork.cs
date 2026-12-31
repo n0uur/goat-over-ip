@@ -246,7 +246,9 @@ namespace GoatOverIP.Plugin.Runtime
             if (brain is Structures_Tree && brain.Data.IsSapling) return;
             result.Outcome = SharedWork.Hit(ref progress, work.Amount, required);
             result.Progress = progress;
-            if (result.Outcome != StructureWorkOutcome.Gone) ApplyHit(brain, work.Amount, result.Outcome == StructureWorkOutcome.Finished);
+            bool finished = result.Outcome == StructureWorkOutcome.Finished;
+            if (result.Outcome != StructureWorkOutcome.Gone) ApplyHit(brain, work.Amount, finished);
+            if (finished && brain.Data.Destroyed) StructureViews.DropUnseen(brain.Data);
         }
 
         private static float RequiredFor(StructureBrain brain)
