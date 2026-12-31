@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using DG.Tweening;
 using HarmonyLib;
 using Lamb.UI;
 using Lamb.UI.Rituals;
@@ -15,6 +16,11 @@ namespace GoatOverIP.Plugin.Runtime
         private static readonly MethodInfo CultInit = AccessTools.Method(typeof(UICultUpgradesMenuController), "Init");
         private static readonly FieldInfo CultMain = AccessTools.Field(typeof(UICultUpgradesMenuController), "_cultUpgradeItem");
         private static readonly FieldInfo CultLevel = AccessTools.Field(typeof(UICultUpgradesMenuController), "_cultUpgradeItemLevel");
+        private static readonly FieldInfo DecorationsShown = AccessTools.Field(typeof(TempleDecorationsManager), "LAST_DECORATION_LEVEL");
+        private static readonly FieldInfo DecorationParts = AccessTools.Field(typeof(TempleDecorationsManager), "individualDecorationsToAnimate");
+        private static readonly FieldInfo DecorationFlash = AccessTools.Field(typeof(TempleDecorationsManager), "spawnAnimationFx");
+        private static readonly FieldInfo DecorationRoot = AccessTools.Field(typeof(TempleDecorationsManager), "container");
+        private static readonly MethodInfo FindDecorationParts = AccessTools.Method(typeof(TempleDecorationsManager), "RecursivelyFindChildDecorationParts");
         private static readonly FieldInfo FleeceUnlocked = AccessTools.Field(typeof(FleeceItemBuyable), "_unlocked");
         private static readonly FieldInfo CrownUnlocked = AccessTools.Field(typeof(CrownAbilityItemBuyable), "_unlocked");
         private static readonly FieldInfo TreeNodes = AccessTools.Field(typeof(UIUpgradeTreeMenuController), "_treeNodes");
@@ -50,25 +56,87 @@ namespace GoatOverIP.Plugin.Runtime
                 bool first = !Drawn.ContainsKey(menu);
                 Drawn[menu] = state;
                 Draw(menu, first);
+                if (menu is UICultUpgradesMenuController temple) FlashIcon(temple, first);
                 if (!first) Redrawn++;
             }
         }
 
+        private static int _look;
+
+        // Choosing another look lights up the big icon, and it comes back wearing it.
+        private static void FlashIcon(UICultUpgradesMenuController temple, bool first)
+        {
+            int look = DataManager.Instance.TempleBorder;
+            bool changed = !first && look != _look;
+            _look = look;
+            if (!changed) return;
+            var icon = (CultUpgradeItem)CultMain.GetValue(temple);
+            icon.StartCoroutine(icon.DoUnlock((CultUpgradeData.TYPE)(1 + Mathf.Max(0, DataManager.Instance.TempleLevel)), 0.01f));
+        }
+
         // Not through the event the menu raises: that also begins the scene around it, for which this player would walk to the altar.
-        // The scene is the partner's, and is shown here as theirs.
+        // The scene is the partner's, and is shown here as theirs. Only the decorations have to appear here as well.
         internal static void DecorateTemple()
         {
             TempleDecorationsManager temple = TempleDecorationsManager.Instance;
             if (temple != null && temple.isActiveAndEnabled)
             {
-                AccessTools.Field(typeof(TempleDecorationsManager), "LAST_DECORATION_LEVEL").SetValue(temple, DataManager.Instance.TempleLevel);
-                temple.RefreshDecorationsAfterCultUpgrade();
+                int before = (int)DecorationsShown.GetValue(temple), now = DataManager.Instance.TempleLevel;
+                DecorationsShown.SetValue(temple, now);
+                bool watching = Plugin.Runtime?.CutsceneSync != null && Plugin.Runtime.CutsceneSync.IsMirroring;
+                if (watching && before != 0 && before < now) temple.SpawnDecorations(added => GameManager.GetInstance().StartCoroutine(RevealDecorations(temple, added)));
+                else temple.RefreshDecorationsAfterCultUpgrade();
             }
             foreach (TempleEmblem emblem in Object.FindObjectsOfType<TempleEmblem>())
             {
                 foreach (string shown in new[] { "LAST_EMBLEM_LEVEL_ANIMATED", "LAST_BORDER_LEVEL_ANIMATED" }) AccessTools.Field(typeof(TempleEmblem), shown).SetValue(emblem, 0);
                 AccessTools.Method(typeof(TempleEmblem), "SetImages").Invoke(emblem, null);
             }
+        }
+
+        private const float LongestWalk = 8f;
+
+        // As TempleDecorationsManager.AnimateIndividualDecorations, without what the partner does in it.
+        private static IEnumerator RevealDecorations(TempleDecorationsManager temple, GameObject added)
+        {
+            var all = (List<GameObject>)DecorationParts.GetValue(temple);
+            all.Clear();
+            FindDecorationParts.Invoke(temple, new object[] { added, 2, 0 });
+            GameObject[] parts = all.ToArray();
+            // It begins when the partner has walked to the middle and raises their arms.
+            for (float end = Time.unscaledTime + LongestWalk; Time.unscaledTime < end && !PartnerPreaches();) yield return null;
+            yield return new WaitForSeconds(0.25f);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (parts[i] == null || temple == null) continue;
+                yield return new WaitForSeconds(0.3f);
+                if (parts[i] == null || temple == null) continue;
+                Vector3 place = parts[i].transform.position;
+                Grow(parts[i], 1f);
+                GameObject flash = Object.Instantiate((GameObject)DecorationFlash.GetValue(temple), (Transform)DecorationRoot.GetValue(temple));
+                flash.transform.position = place;
+                flash.SetActive(true);
+                Object.Destroy(flash, 3f);
+                AudioManager.Instance.PlayOneShot("event:/relics/lightning/lightning_impact", place);
+                CameraManager.shakeCamera(3f, Utils.GetAngle(temple.transform.position, place));
+                // Two in the same place come together.
+                if (i + 1 < parts.Length && parts[i + 1] != null && Vector3.Magnitude(parts[i + 1].transform.position - place) < 0.125f) Grow(parts[++i], 1.5f);
+            }
+        }
+
+        private static void Grow(GameObject part, float seconds)
+        {
+            Vector3 size = part.transform.localScale;
+            part.transform.localScale = Vector3.zero;
+            part.SetActive(true);
+            part.transform.DOScale(size, seconds).SetEase(Ease.InOutBounce);
+        }
+
+        private static bool PartnerPreaches()
+        {
+            PlayerFarming partner = Plugin.Runtime?.RemotePlayers?.RemotePlayer;
+            string pose = partner != null && partner.Spine != null ? partner.Spine.AnimationState?.GetCurrent(0)?.Animation?.Name : null;
+            return pose == "sermons/sermon-start" || pose == "sermons/sermon-loop";
         }
 
         private static bool WindowOpen(UIMenuBase menu) => menu is UIUpgradeTreeMenuController && FindWindow() != null;
