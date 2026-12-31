@@ -429,8 +429,8 @@ namespace GoatOverIP.Plugin.Runtime
         private static readonly FieldInfo HoldRing = AccessTools.Field(typeof(UIHoldInteraction), "_radialProgress");
         private static readonly FieldInfo WindowTemplate = AccessTools.Field(typeof(UIUpgradePlayerTreeMenuController), "_unlockOverlayTemplate");
 
-        /// <summary>The partner is pressing the button this machine's menu asks about.</summary>
-        internal static bool PartnerHolds { get; private set; }
+        /// <summary>The button this machine's menu asks about is held, by the partner or by another button than the menu knows.</summary>
+        internal static bool IsHeld { get; private set; }
 
         // At the altar.
         private UIUpgradeUnlockOverlayControllerBase _ownOverlay;
@@ -541,10 +541,15 @@ namespace GoatOverIP.Plugin.Runtime
             _ownHeld = 0;
             Action<float> nativeUpdate = update;
             Action nativeCancel = cancel;
+            float before = 0f;
             update = progress =>
             {
                 _ownHeld = Mathf.Clamp(Mathf.RoundToInt(progress * HeldSteps), 0, HeldSteps);
-                nativeUpdate?.Invoke(progress);
+                // The ring fills for the button that uses things in the world as well, but the menu then leaves out the lines and the sound.
+                IsHeld = progress > before;
+                before = progress;
+                try { nativeUpdate?.Invoke(progress); }
+                finally { IsHeld = false; }
             };
             cancel = () =>
             {
@@ -585,11 +590,11 @@ namespace GoatOverIP.Plugin.Runtime
                     yield break;
                 }
                 float wanted = _view.Held / (float)HeldSteps;
-                PartnerHolds = wanted > 0f && wanted >= shown - 0.02f;
+                IsHeld = wanted > 0f && wanted >= shown - 0.02f;
                 shown = Mathf.MoveTowards(shown, wanted, Time.unscaledDeltaTime * 5f);
                 ShownHold = shown;
                 try { update?.Invoke(shown); }
-                finally { PartnerHolds = false; }
+                finally { IsHeld = false; }
                 if (ring != null) ring.Progress = shown;
                 yield return null;
             }

@@ -65,7 +65,7 @@ namespace GoatOverIP.Plugin.Patches
 
         // Particles and the rising sound go by the button itself.
         [HarmonyPostfix, HarmonyPatch(typeof(RewiredUIInputSource), nameof(RewiredUIInputSource.GetAcceptButtonHeld))]
-        private static void Held(ref bool __result) => __result |= AltarWatch.PartnerHolds;
+        private static void Held(ref bool __result) => __result |= AltarWatch.IsHeld;
 
         [HarmonyPostfix, HarmonyPatch(typeof(RewiredUIInputSource), nameof(RewiredUIInputSource.GetCancelButtonDown))]
         private static void Cancelled(ref bool __result) => __result |= AltarWatch.PartnerCancels;
