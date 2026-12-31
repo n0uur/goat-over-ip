@@ -3,6 +3,7 @@ using System.Collections;
 using System.Linq;
 using GoatOverIP.Core.Session;
 using HarmonyLib;
+using Lamb.UI;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using MP = GoatOverIP.Plugin.Plugin;
@@ -11,6 +12,7 @@ using MP = GoatOverIP.Plugin.Plugin;
 public sealed partial class CoopTrial
 {
     private static bool _withoutWoolhaven;
+    private string _keptBefore;
 
     private static void PretendWithoutWoolhaven()
     {
@@ -30,7 +32,19 @@ public sealed partial class CoopTrial
         {
             yield return new WaitUntil(() => MP.Runtime.Session.IsHost && DataManager.Instance != null && PlayerFarming.Location == FollowerLocation.Base);
             if (!GameManager.AuthenticateMajorDLC()) throw new Exception("This trial needs an account with Woolhaven");
+            // From here on the guest is refused, so the owner is alone for this.
             DataManager.Instance.MetaData.ActivatedMajorDLC = true;
+            UIDifficultySelectorOverlayController prompt = null;
+            yield return Within(30f, () => (prompt = FindObjectOfType<UIDifficultySelectorOverlayController>()) != null && !prompt.IsShowing, "The new cult does not ask how hard it should be");
+            yield return new WaitForSecondsRealtime(1f);
+            AccessTools.Method(prompt.GetType(), "SelectDifficulty").Invoke(prompt, new object[] { 2 });
+            yield return Within(30f, () => UIMenuBase.ActiveMenus.Count == 0 && !LetterBox.IsPlaying && !MP.Runtime.NativeSequencePlaying, "Not free after that question");
+            if (MP.Runtime.Session.HasRemotePlayers) throw new Exception("The guest is already here");
+            yield return UseShrineGifts();
+            yield return LookAtMenus("alone");
+            if (_offered != Everything) throw new Exception($"Alone the owner has {_offered}");
+            _keptBefore = Kept();
+            Mark("kept", _keptBefore);
             yield return new WaitForSecondsRealtime(3f);
             Mark("begun");
             yield return new WaitUntil(() => Partner("refused"));
@@ -65,6 +79,18 @@ public sealed partial class CoopTrial
         yield return new WaitForSecondsRealtime(3f);
         if (DataManager.Instance.MAJOR_DLC || DataManager.Instance.YngyaOffering != offering || LetterBox.IsPlaying) throw new Exception("Woolhaven can be opened");
         yield return Both("stillClosed");
+        // Only the base game for both, with everything that is already there.
+        yield return LookAtMenus("together");
+        if (_offered != Nothing) throw new Exception($"Together there is {_offered}");
+        var rewards = DataManager.GetAvailableDecorations();
+        var ours = rewards.Where(type => type.ToString().Contains("_DLC_")).ToList();
+        MP.Log.Info($"[trial] {rewards.Count} decorations can be a reward, of Woolhaven: {string.Join(",", ours)}");
+        if (rewards.Count == 0 || ours.Count > 0) throw new Exception("Its decorations can be found as a reward: " + string.Join(",", ours));
+        if (!_host) _keptBefore = ReadPartner("kept");
+        if (Kept() != _keptBefore) throw new Exception($"There is {Kept()} here, and the host came with {_keptBefore}");
+        Shot("kept");
+        yield return new WaitForSecondsRealtime(0.5f);
+        yield return Both("lookedTogether");
         if (!_host)
         {
             // It would be back at once.
@@ -78,5 +104,7 @@ public sealed partial class CoopTrial
         yield return new WaitForSecondsRealtime(1f);
         MP.Log.Info($"[trial] alone again: on {DataManager.Instance.MAJOR_DLC}, aside {Aside}");
         if (!DataManager.Instance.MAJOR_DLC || Aside) throw new Exception("The owner does not get Woolhaven back");
+        yield return LookAtMenus("afterwards");
+        if (_offered != Everything || Kept() != _keptBefore) throw new Exception($"Afterwards the owner has {_offered}; {Kept()}, and had {_keptBefore}");
     }
 }

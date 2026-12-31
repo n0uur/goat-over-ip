@@ -64,7 +64,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         var cards = new Harmony("com.n0uur.goatoverip.trial");
         cards.Patch(AccessTools.Method(typeof(UnityEngine.Object), nameof(UnityEngine.Object.Destroy), new[] { typeof(UnityEngine.Object) }), new HarmonyMethod(typeof(CoopTrial), nameof(NoteCardGone)));
         cards.Patch(AccessTools.Method(typeof(PickUp), nameof(PickUp.PickMeUp)), new HarmonyMethod(typeof(CoopTrial), nameof(NoteCardTaken)));
-        if (Only("dlc") || Only("wedding")) PretendWithoutWoolhaven();
+        if (Only("dlc")) PretendWithoutWoolhaven();
         MP.Runtime.StartCoroutine(Run());
     }
 
@@ -492,9 +492,8 @@ public sealed partial class CoopTrial : BaseUnityPlugin
             yield break;
         }
         // GOIP_COOP_ONLY=join ends when the Goat has arrived, =cult when both are back from the Temple.
-        if (Only("join") || Only("cult") || Only("ceremony") || Only("wedding"))
+        if (Only("join") || Only("cult") || Only("ceremony"))
         {
-            if (Only("wedding")) yield return WoolhavenDecorations();
             yield return CheckMarker();
             if (Only("cult")) yield return AnnounceRecruit();
             if (Only("cult")) yield return AnnounceItems();
@@ -959,7 +958,6 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         Mark("temple");
         yield return new WaitUntil(() => Partner("temple"));
         if (Only("ceremony")) yield return Ceremonies();
-        else if (Only("wedding")) yield return Weddings();
         else
         {
             yield return AltarMenu(hostOpens: true);
