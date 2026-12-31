@@ -179,6 +179,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         LookAtScene();
         CountMarker();
         WatchTrip();
+        NotePlayed();
         NoteSlowFrame();
         WatchWalkIn();
         WatchRise();
@@ -449,15 +450,22 @@ public sealed partial class CoopTrial : BaseUnityPlugin
 
     private IEnumerator Steps()
     {
+        LoadEveryClass();
         if (Only("menu"))
         {
             yield return Menus();
             yield break;
         }
         // The tour of the rooms and the crusade (GOIP_COOP_ONLY=crusade) need no cult, only two players standing in one.
-        if (!Only("rooms") && !Only("crusade") && !Only("ghost") && !Only("trip") && !Only("decor") && !Only("revive") && !Only("death") && !Only("fall")) yield return Base();
+        if (!Only("rooms") && !Only("crusade") && !Only("ghost") && !Only("trip") && !Only("decor") && !Only("revive") && !Only("death") && !Only("fall") && !Only("views") && !Only("arms")) yield return Base();
         else yield return Meet();
         MP.Log.Info($"[trial] window really at {Screen.mainWindowPosition}, {Screen.width}x{Screen.height}");
+        if (Only("views"))
+        {
+            yield return WatchViews();
+            Mark("pass");
+            yield break;
+        }
         if (Only("trip"))
         {
             yield return Trip();
@@ -644,6 +652,12 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         if (Only("fall"))
         {
             yield return DieTogether();
+            yield break;
+        }
+        if (Only("arms"))
+        {
+            yield return Arms(biome);
+            Mark("pass");
             yield break;
         }
         if (Only("decor"))
@@ -1504,7 +1518,9 @@ public sealed partial class CoopTrial : BaseUnityPlugin
 
     private static string RouteMap()
     {
-        var map = Map.MapManager.Instance.CurrentMap;
+        var map = Map.MapManager.Instance?.CurrentMap;
+        // Not drawn before the first floor is over.
+        if (map == null) return "none";
         return string.Join(";", map.nodes.Select(n => $"{n.point}{n.nodeType}/{n.blueprint.name}/{n.Hidden}>{string.Join("", n.outgoing)}")) + "|" + string.Join("", map.path);
     }
 
