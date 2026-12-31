@@ -391,6 +391,7 @@ namespace GoatOverIP.Plugin.Runtime
                 _transport = null;
             }
 
+            Woolhaven.TakeBack();
             ResetSharedGameplay();
             _sessionGeneration++;
             _pendingAck = 0;
@@ -872,6 +873,7 @@ namespace GoatOverIP.Plugin.Runtime
                 if (Session.RemoveByPeer(peerId, out RemotePlayerInfo removed))
                 {
                     Pause.UnregisterPlayer(removed.PlayerId);
+                    Woolhaven.TakeBack();
                     ResetSharedGameplay();
                     _pendingAck = 0;
                     CrusadeSync.Reset();
@@ -1069,9 +1071,6 @@ namespace GoatOverIP.Plugin.Runtime
 
         // ---------------- HANDSHAKE & SNAPSHOT ----------------
 
-        // The game switches it on by itself, a moment after an owner's cult has loaded.
-        private static bool UsesWoolhaven => DataManager.Instance.MAJOR_DLC || GameManager.AuthenticateMajorDLC();
-
         private void HostHandleHandshakeRequest(int peerId, NetReader r)
         {
             if (!Session.IsHost) return;
@@ -1094,12 +1093,12 @@ namespace GoatOverIP.Plugin.Runtime
 
             // Before anything of the cult is sent. The game of somebody without the DLC would switch it off in what it receives.
             bool ownsWoolhaven = r.ReadBool();
-            if (!ownsWoolhaven && UsesWoolhaven)
+            if (!ownsWoolhaven && Woolhaven.HasBegun)
             {
                 string who = string.IsNullOrEmpty(playerName) ? "Your friend" : playerName;
-                _log.Info($"Refused '{who}' (peer={peerId}): this cult uses Woolhaven, which they do not own.");
-                ShowToast($"{who} can't join: your cult uses the Woolhaven DLC, and they don't own it.", 8f);
-                SendToPeer(peerId, PacketBuilder.BuildHandshakeReject("this cult uses the Woolhaven DLC, which you don't own."), DeliveryMode.ReliableOrdered);
+                _log.Info($"Refused '{who}' (peer={peerId}): this cult plays Woolhaven, which they do not own.");
+                ShowToast($"{who} can't join: your cult has started the Woolhaven DLC, and they don't own it.", 8f);
+                SendToPeer(peerId, PacketBuilder.BuildHandshakeReject("this cult has started the Woolhaven DLC, which you don't own."), DeliveryMode.ReliableOrdered);
                 return;
             }
 
@@ -1112,11 +1111,13 @@ namespace GoatOverIP.Plugin.Runtime
                 PlayerId = assignedId,
                 PeerId = peerId,
                 Name = string.IsNullOrEmpty(playerName) ? "Goat" : playerName,
+                OwnsWoolhaven = ownsWoolhaven,
                 IsLamb = false,
                 Location = (int)PlayerFarming.Location,
                 SceneName = sceneName
             };
             Session.AddOrUpdateRemote(info);
+            if (Woolhaven.PutAside()) ShowToast($"{info.Name} doesn't own Woolhaven, so it stays closed while you play together.", 8f);
             Pause.RegisterPlayer(assignedId);
             RecomputeAndBroadcastPause();
 

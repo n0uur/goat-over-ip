@@ -1,3 +1,4 @@
+using GoatOverIP.Plugin.Runtime;
 using HarmonyLib;
 
 namespace GoatOverIP.Plugin.Patches
@@ -31,20 +32,31 @@ namespace GoatOverIP.Plugin.Patches
         }
 
         // Whether a cult uses Woolhaven is up to the host, who owns it or not. A guest's game would decide that anew for the shared cult.
-        private static bool DecidesDlc => Plugin.Runtime?.Session?.IsClient != true && Plugin.Runtime?.SaveSync?.IsTemporaryCult != true;
+        private static bool DecidesDlc => Plugin.Runtime?.Session?.IsHost == true ||
+            Plugin.Runtime?.Session?.IsClient != true && Plugin.Runtime?.SaveSync?.IsTemporaryCult != true;
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(DataManager), nameof(DataManager.ActivateMajorDLC))]
         private static bool ActivateMajorDLC_Prefix(ref bool __result)
         {
-            if (DecidesDlc || Plugin.Runtime.Session.IsHost) return true;
+            if (DecidesDlc && !Woolhaven.IsAside) return true;
             __result = false;
             return false;
         }
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(DataManager), nameof(DataManager.DeactivateWoolhavenDLC))]
-        private static bool DeactivateWoolhavenDLC_Prefix() => DecidesDlc || Plugin.Runtime.Session.IsHost;
+        private static bool DeactivateWoolhavenDLC_Prefix() => DecidesDlc && !Woolhaven.IsAside;
+
+        // Where Woolhaven begins.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(Interaction_DLCShrine), nameof(Interaction_DLCShrine.OnInteract))]
+        private static bool BeginWoolhaven_Prefix()
+        {
+            if (!Woolhaven.IsAside) return true;
+            Plugin.Runtime.ShowToast("Woolhaven stays closed while one of you doesn't own it.");
+            return false;
+        }
 
         // Allow launching a 2nd local instance cleanly with --mp-no-steam without SteamAPI restart/conflicts.
         [HarmonyPrefix]

@@ -22,6 +22,7 @@ namespace GoatOverIP.Core.Session
 
     public sealed class RemotePlayerInfo
     {
+        public bool OwnsWoolhaven = true;
         public byte PlayerId;
         public int PeerId;
         public string Name;
