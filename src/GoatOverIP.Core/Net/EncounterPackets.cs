@@ -22,6 +22,7 @@ namespace GoatOverIP.Core.Net
         ReviveRefused = 13,
         FleeceBonus = 14,
         DeathMusic = 15,
+        StompHead = 16,
 
         // Client to host.
         RoomReady = 30,

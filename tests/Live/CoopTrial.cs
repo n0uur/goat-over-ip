@@ -457,7 +457,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
             yield break;
         }
         // The tour of the rooms and the crusade (GOIP_COOP_ONLY=crusade) need no cult, only two players standing in one.
-        if (!Only("rooms") && !Only("crusade") && !Only("ghost") && !Only("trip") && !Only("decor") && !Only("revive") && !Only("death") && !Only("fall") && !Only("views") && !Only("arms")) yield return Base();
+        if (!Only("rooms") && !Only("crusade") && !Only("ghost") && !Only("trip") && !Only("decor") && !Only("revive") && !Only("death") && !Only("fall") && !Only("views") && !Only("arms") && !Only("heads")) yield return Base();
         else yield return Meet();
         MP.Log.Info($"[trial] window really at {Screen.mainWindowPosition}, {Screen.width}x{Screen.height}");
         if (Only("views"))
@@ -652,6 +652,12 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         if (Only("fall"))
         {
             yield return DieTogether();
+            yield break;
+        }
+        if (Only("heads"))
+        {
+            yield return StompHead(biome);
+            Mark("pass");
             yield break;
         }
         if (Only("arms"))

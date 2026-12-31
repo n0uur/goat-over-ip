@@ -796,6 +796,9 @@ namespace GoatOverIP.Plugin.Runtime
                 case EncounterMessage.CurseCast:
                     if (current) ReceiveCurse(r);
                     return true;
+                case EncounterMessage.StompHead:
+                    if (current) StompHeads.Receive(r);
+                    return true;
                 case EncounterMessage.GunShot:
                     if (current) ReceiveShot(r);
                     return true;
