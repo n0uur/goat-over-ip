@@ -97,6 +97,15 @@ namespace GoatOverIP.Plugin.Patches
             }
         }
 
+        [HarmonyPrefix, HarmonyPatch(typeof(PlayerFleeceManager), nameof(PlayerFleeceManager.IncrementDamageModifier))]
+        private static bool FleeceKill() => FleeceBonus.BeforeKillCounts();
+
+        [HarmonyPostfix, HarmonyPatch(typeof(PlayerFleeceManager), nameof(PlayerFleeceManager.ResetDamageModifier))]
+        private static void FleeceHit() => FleeceBonus.OnLost();
+
+        [HarmonyPostfix, HarmonyPatch(typeof(AudioManager), nameof(AudioManager.PlayMusic), typeof(string), typeof(bool))]
+        private static void Music(string soundPath) => Sync?.OnMusic(soundPath);
+
         // ---------------- KNOCKOUT AND REVIVE ----------------
 
         [HarmonyPatch(typeof(PlayerController), "OnDie")]

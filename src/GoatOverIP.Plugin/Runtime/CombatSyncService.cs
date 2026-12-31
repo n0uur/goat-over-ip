@@ -104,7 +104,7 @@ namespace GoatOverIP.Plugin.Runtime
             if (_runOver && !_session.IsHost && HUD_Manager.Instance != null) HUD_Manager.Instance.ShowBW(0.5f, 1f, 0f);
             if (_greyLamb != null) ShowGreyLamb(false);
             _arbiter.Clear();
-            _runOver = _runOverPlayed = false;
+            _runOver = _runOverPlayed = _musicDue = false;
         }
 
         private void OnAnyDeath(Health victim)
@@ -701,6 +701,16 @@ namespace GoatOverIP.Plugin.Runtime
                 case EncounterMessage.RunRecovered:
                     ReceiveRecovery(r);
                     return true;
+                case EncounterMessage.FleeceBonus:
+                    FleeceBonus.Receive(r.ReadSingle());
+                    return true;
+                case EncounterMessage.FleeceLost:
+                    PlayerFleeceManager.ResetDamageModifier();
+                    return true;
+                case EncounterMessage.DeathMusic:
+                    _musicDue = true;
+                    PlayDeathMusic();
+                    return true;
                 case EncounterMessage.ReviveRefused:
                     // The hearts were paid on this machine before the host could answer.
                     Local?.health.Heal(Mathf.Clamp(r.ReadSingle(), 0f, 4f));
@@ -958,6 +968,33 @@ namespace GoatOverIP.Plugin.Runtime
 
         internal bool BothFell => _runOver;
 
+        private const string DeathMusic = "event:/music/game_over/game_over";
+
+        // Part of the native death, which only the host plays. Not heard when The Deal brings the Lamb back.
+        internal void OnMusic(string path)
+        {
+            if (path == DeathMusic && _session.IsHost && Connected) Encounter.Send(Encounter.Begin(EncounterMessage.DeathMusic, 8));
+        }
+
+        // The host's death may begin a moment before the host says that both are down.
+        private bool _musicDue;
+
+        private void PlayDeathMusic()
+        {
+            if (!_musicDue || !_runOver) return;
+            _musicDue = false;
+            AudioManager.Instance.PlayMusic(DeathMusic);
+        }
+
+        internal void SendFleeceBonus(float bonus)
+        {
+            NetWriter w = Encounter.Begin(EncounterMessage.FleeceBonus, 16);
+            w.WriteSingle(bonus);
+            Encounter.Send(w);
+        }
+
+        internal void SendFleeceLost() => Encounter.Send(Encounter.Begin(EncounterMessage.FleeceLost, 8));
+
         // The Lamb stands out from the grey picture, as on the host's screen.
         private PlayerFarming _greyLamb;
 
@@ -992,10 +1029,12 @@ namespace GoatOverIP.Plugin.Runtime
             }
             HUD_Manager.Instance.ShowBW(1f, 0f, 1f);
             ShowGreyLamb(true);
+            PlayDeathMusic();
         }
 
         private void TickRunOver()
         {
+            FleeceBonus.Tick();
             if (!_session.IsActive || !EncounterSyncService.InDungeon)
             {
                 if (_runOver || _arbiter.IsDown(ProtocolConstants.HostPlayerId) || _arbiter.IsDown(ProtocolConstants.FirstClientPlayerId)) ClearRunState();
@@ -1045,6 +1084,13 @@ namespace GoatOverIP.Plugin.Runtime
             ShowGreyLamb(false);
             if (local.IsKnockedOut) Wake(local, null, hp);
             _runOver = false;
+            // As RespawnRoomManager does on the host.
+            MMBiomeGeneration.BiomeGenerator biome = MMBiomeGeneration.BiomeGenerator.Instance;
+            if (biome != null)
+            {
+                AudioManager.Instance.PlayMusic(biome.biomeMusicPath);
+                if (biome.CurrentRoom?.generateRoom != null) AudioManager.Instance.SetMusicRoomID(biome.CurrentRoom.generateRoom.roomMusicID);
+            }
             // Vanilla gives both players the hearts of the sacrifice.
             local.health.HP = hp;
             local.health.SpiritHearts = spirit;

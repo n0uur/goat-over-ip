@@ -10,6 +10,40 @@ public sealed partial class CoopTrial
 {
     private float _closest;
 
+    private bool _heardEnd;
+    private static bool HearsEnd => (bool)HarmonyLib.AccessTools.Method(typeof(AudioManager), "CurrentEventInstanceIsPlayingPath").Invoke(AudioManager.Instance,
+        new[] { HarmonyLib.AccessTools.Field(typeof(AudioManager), "currentMusicInstance").GetValue(AudioManager.Instance), "event:/music/game_over/game_over" });
+
+    // One bonus for both. Kills are counted on the host, and whoever is hit ends it.
+    private IEnumerator ShareFleece()
+    {
+        float Bonus() => PlayerFleeceManager.GetWeaponDamageMultiplier();
+        int before = DataManager.Instance.PlayerFleece;
+        DataManager.Instance.PlayerFleece = (int)PlayerFleeceManager.FleeceType.Gold;
+        yield return new WaitForSecondsRealtime(1.5f);
+        Mark("fleeceOn");
+        yield return new WaitUntil(() => Partner("fleeceOn"));
+        if (_host) PlayerFleeceManager.ResetDamageModifier();
+        yield return Within(4f, () => Bonus() == 0f, $"The bonus begins at {Bonus()}");
+        Mark("fleeceZero");
+        yield return new WaitUntil(() => Partner("fleeceZero"));
+        // Both games notice each of three kills, as they do when an enemy falls on both screens.
+        for (int kill = 0; kill < 3; kill++) PlayerFleeceManager.IncrementDamageModifier();
+        yield return new WaitForSecondsRealtime(1.5f);
+        MP.Log.Info($"[trial] fleece after three kills: {Bonus():F2}");
+        if (Mathf.Abs(Bonus() - 0.15f) > 0.001f) throw new Exception($"Three kills are worth {Bonus():F2}");
+        Mark("fleeceUp");
+        yield return new WaitUntil(() => Partner("fleeceUp"));
+        if (!_host) PlayerFleeceManager.ResetDamageModifier();
+        yield return Within(4f, () => Bonus() == 0f, "The guest was hit, and the bonus stays");
+        yield return new WaitForSecondsRealtime(1.5f);
+        MP.Log.Info($"[trial] fleece after a hit: {Bonus():F2}");
+        if (Bonus() != 0f) throw new Exception("The bonus came back after a hit");
+        Mark("fleeceDown");
+        yield return new WaitUntil(() => Partner("fleeceDown"));
+        DataManager.Instance.PlayerFleece = before;
+    }
+
     private IEnumerator FilmDeath(string name)
     {
         CameraFollowTarget camera = CameraFollowTarget.Instance;
@@ -19,6 +53,7 @@ public sealed partial class CoopTrial
         while (camera != null && Time.realtimeSinceStartup - start < 6f)
         {
             float at = Time.realtimeSinceStartup - start;
+            _heardEnd |= HearsEnd;
             _closest = Mathf.Min(_closest, Mathf.Abs(camera.transform.position.z));
             if (at >= next)
             {
@@ -39,6 +74,7 @@ public sealed partial class CoopTrial
     {
         // The game wakes everyone twice after a room is cleared.
         yield return Hold(4.5f);
+        yield return ShareFleece();
         _fighting = true;
         if (!_host) yield return TakeDeadlyHit();
         yield return new WaitUntil(() => (_host ? Remote : Local).IsKnockedOut);
@@ -48,6 +84,8 @@ public sealed partial class CoopTrial
         if (_host) yield return TakeDeadlyHit();
         else yield return new WaitUntil(() => Remote.IsKnockedOut || Remote.state.CURRENT_STATE == StateMachine.State.GameOver || LetterBox.IsPlaying);
         yield return FilmDeath("together");
+        MP.Log.Info($"[trial] game over music: {_heardEnd}");
+        if (!_heardEnd) throw new Exception("The game over music does not play");
         if (_closest > 5f) throw new Exception($"The camera does not close in on the last death: {_closest:F1} away");
         Mark("pass");
     }

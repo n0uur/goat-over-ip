@@ -20,10 +20,13 @@ namespace GoatOverIP.Core.Net
         RunOver = 11,
         RunRecovered = 12,
         ReviveRefused = 13,
+        FleeceBonus = 14,
+        DeathMusic = 15,
 
         // Client to host.
         RoomReady = 30,
         StatusClaim = 31,
+        FleeceLost = 32,
 
         // Either way.
         HazardStruck = 50,
