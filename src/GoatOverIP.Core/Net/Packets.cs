@@ -117,18 +117,19 @@ namespace GoatOverIP.Core.Net
         {
             NetWriter w = new NetWriter(PacketType.HandshakeRequest, 64);
             w.WriteInt32(ProtocolConstants.ProtocolVersion);
-            w.WriteString(modVersion ?? "0.1.0");
+            w.WriteString(modVersion ?? "0.2.1");
             w.WriteString(playerName ?? "Goat");
             return w.ToArray();
         }
 
-        public static byte[] BuildHandshakeAccept(byte assignedPlayerId, int hostLocation, string sceneName, bool hostInCrusade)
+        public static byte[] BuildHandshakeAccept(byte assignedPlayerId, int hostLocation, string sceneName, bool hostInCrusade, string hostName)
         {
             NetWriter w = new NetWriter(PacketType.HandshakeAccept, 64);
             w.WriteByte(assignedPlayerId);
             w.WriteInt32(hostLocation);
             w.WriteString(sceneName ?? string.Empty);
             w.WriteBool(hostInCrusade);
+            w.WriteString(string.IsNullOrWhiteSpace(hostName) ? "Lamb" : hostName);
             return w.ToArray();
         }
 

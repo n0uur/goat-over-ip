@@ -464,6 +464,10 @@ namespace GoatOverIP.Plugin.Runtime
             const Health.AttackFlags separate = Health.AttackFlags.NonLethal | Health.AttackFlags.Poison | Health.AttackFlags.Ice |
                 Health.AttackFlags.Charm | Health.AttackFlags.Electrified | Health.AttackFlags.Burn;
             Health.AttackFlags flags = (Health.AttackFlags)hit.AttackFlags & ~separate;
+            // A replay must never start death callbacks for a survivor. Native NonLethal
+            // leaves 0.1 HP; AfterRepeatedHit restores the host's exact HP immediately.
+            if (!hit.Died && hit.Damage > 0f && hit.HpAfter <= 0.1f)
+                flags |= Health.AttackFlags.NonLethal;
             float dealt = DataManager.Instance.PlayerDamageDealt, dealtThisRun = DataManager.Instance.PlayerDamageDealtThisRun;
 
             Health previousVictim = _victim, previousRepeat = _repeatVictim;

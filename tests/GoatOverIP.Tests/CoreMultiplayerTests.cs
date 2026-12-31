@@ -10,6 +10,28 @@ namespace GoatOverIP.Tests
 {
     public sealed class CoreMultiplayerTests
     {
+        [Theory]
+        [InlineData("Host 🐑", "Host 🐑")]
+        [InlineData(" ", "Lamb")]
+        public void HandshakeCarriesHostName(string name, string expected)
+        {
+            var reader = new NetReader(PacketBuilder.BuildHandshakeAccept(1, 7, "Dungeon1", true, name));
+            Assert.Equal(PacketType.HandshakeAccept, reader.ReadPacketType());
+            Assert.Equal(1, reader.ReadByte());
+            Assert.Equal(7, reader.ReadInt32());
+            Assert.Equal("Dungeon1", reader.ReadString());
+            Assert.True(reader.ReadBool());
+            Assert.Equal(expected, reader.ReadString());
+        }
+
+        [Fact]
+        public void RescueIsSharedButCultConversationsStayPersonal()
+        {
+            Assert.True(CutscenePolicy.IsShared("Interaction_Follower", false));
+            Assert.False(CutscenePolicy.IsShared("Interaction_Follower", true));
+            Assert.False(CutscenePolicy.IsShared("interaction_FollowerInteraction", false));
+        }
+
         [Fact]
         public void NetCodec_RoundTrips_PlayerStatePacket()
         {

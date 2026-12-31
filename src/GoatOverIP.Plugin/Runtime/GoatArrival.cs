@@ -92,6 +92,10 @@ namespace GoatOverIP.Plugin.Runtime
             if (!_expected) return;
             Hide();
             float now = Time.unscaledTime;
+            // One scene can follow another a moment later, as in a new cult. Only a calm second counts.
+            if (Local == null || !IsQuiet()) _freeSince = float.PositiveInfinity;
+            else if (float.IsPositiveInfinity(_freeSince)) _freeSince = now;
+            bool settled = now - _freeSince > SettledFor;
             if (Host)
             {
                 if (!_ready)
@@ -99,7 +103,7 @@ namespace GoatOverIP.Plugin.Runtime
                     // Still loading. Nobody stays invisible because a message never came.
                     if (now - _since > LoadingPatience) End("the guest never got ready");
                 }
-                else if (IsQuiet() && Goat != null && Goat.gameObject.activeInHierarchy)
+                else if (settled && Goat != null && Goat.gameObject.activeInHierarchy)
                 {
                     Send(Message.Play);
                     Begin();
@@ -123,10 +127,7 @@ namespace GoatOverIP.Plugin.Runtime
                 return;
             }
             if (Local == null || MMTransition.IsPlaying) _since = now;
-            // A new cult starts with a scene of its own, a moment after the world appears.
-            if (!IsQuiet()) _freeSince = float.PositiveInfinity;
-            else if (float.IsPositiveInfinity(_freeSince)) _freeSince = now;
-            if (now - _freeSince > SettledFor)
+            if (settled)
             {
                 _ready = true;
                 _since = now;

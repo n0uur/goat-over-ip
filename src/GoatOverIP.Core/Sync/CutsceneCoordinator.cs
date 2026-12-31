@@ -24,7 +24,7 @@ namespace GoatOverIP.Core.Sync
         private static readonly HashSet<string> Personal = new HashSet<string>
         {
             "Follower", "FollowerManager", "FollowerRecruit", "FollowerTask_FightFollower",
-            "interaction_FollowerInteraction", "Interaction_Follower", "Interaction_FollowerKitchen",
+            "interaction_FollowerInteraction", "Interaction_FollowerKitchen",
             "FollowerOutfitShop", "FollowerSkinShop", "ChefShop", "spiderShop", "RatauHomeShop", "PalworldBlacksmith",
             "Interaction_ShopKeeper", "Interaction_PurchasableFleece", "Interaction_JobBoard", "JobBoardFlockadeRewards",
             "ChurchJobRewards", "PlayerChoreXPBarController", "Interaction_CoinGamble", "Interaction_GambleStatue",

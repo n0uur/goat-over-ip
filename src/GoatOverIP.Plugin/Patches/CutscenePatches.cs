@@ -23,9 +23,13 @@ namespace GoatOverIP.Plugin.Patches
         [HarmonyPatch(typeof(Interaction), nameof(Interaction.OnInteract), typeof(StateMachine))]
         private static void Interaction_OnInteract_Prefix(Interaction __instance) => Sync?.OnInteraction(__instance);
 
+        [HarmonyPrefix, HarmonyPatch(typeof(Interaction_Follower), nameof(Interaction_Follower.OnInteract))]
+        private static bool Rescue(Interaction_Follower __instance, StateMachine state) =>
+            Sync?.BeforeRecruit(__instance, state, __instance.followerInfo) ?? true;
+
         [HarmonyPrefix, HarmonyPatch(typeof(Interaction_FollowerSpawn), nameof(Interaction_FollowerSpawn.OnInteract))]
         private static bool Recruit(Interaction_FollowerSpawn __instance, StateMachine state) =>
-            Sync?.BeforeRecruit(__instance, state) ?? true;
+            Sync?.BeforeRecruit(__instance, state, __instance._followerInfo) ?? true;
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(Interaction_SimpleConversation), nameof(Interaction_SimpleConversation.OnInteract), typeof(StateMachine))]
@@ -121,6 +125,7 @@ namespace GoatOverIP.Plugin.Patches
                 [typeof(Interaction_BossPortal)] = new[] { "DoTeleportOut" },
                 [typeof(Interaction_FinalBossAltar)] = new[] { "IOnInteract" },
                 [typeof(Interaction_MarkOfYngya)] = new[] { "ActivateYngyaMarkRoutine" },
+                [typeof(Interaction_Follower)] = new[] { "FollowerChoiceIE", "ConvertIE" },
                 [typeof(Interaction_FollowerSpawn)] = new[] { "PositionPlayer", "ConvertFollower" },
                 [typeof(Interaction_FollowerSpawnWarriorTrio)] = new[] { "PositionPlayer", "ConvertFollowers" },
                 [typeof(Interaction_RatooRescue)] = new[] { "IntroToLostRatoo", "OutroToLostRatoo", "GiveHeartRoutine" },

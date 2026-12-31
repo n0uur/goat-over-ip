@@ -169,9 +169,16 @@ namespace GoatOverIP.Plugin.Runtime
             if (type.GetConstructor(Type.EmptyTypes) != null) return (FollowerTask)Activator.CreateInstance(type);
             // Work: the player chose the job, any free place will do.
             List<FollowerTask> open = FollowerBrain.GetAllUnoccupiedTasksOfType((FollowerTaskType)order.TaskType);
+            // The global list includes work in other locations. Don't send a new
+            // recruit through a nonexistent exit when the chosen tree is gone.
+            FollowerTask local = null;
             foreach (FollowerTask task in open)
+            {
+                if (task is FollowerTask_ChopTrees && task.Location != brain.Location) continue;
                 if (order.StructureId != 0 && StructureOf(task) == order.StructureId) return task;
-            return open.Count > 0 ? open[0] : null;
+                local ??= task;
+            }
+            return local;
         }
 
         internal static void Describe(FollowerTask task, ref FollowerView view)

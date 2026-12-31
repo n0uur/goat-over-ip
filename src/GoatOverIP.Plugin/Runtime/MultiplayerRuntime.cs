@@ -51,6 +51,7 @@ namespace GoatOverIP.Plugin.Runtime
         private Callback<GameLobbyJoinRequested_t> _steamLobbyInviteCb;
         private bool _steamInviteRegistered;
         public MultiplayerOverlay Overlay { get; private set; }
+        public NativeHud Hud { get; private set; }
 
         private readonly SnapshotAssembler _snapshotAssembler = new SnapshotAssembler();
         private int _nextTransferId = 1;
@@ -163,6 +164,8 @@ namespace GoatOverIP.Plugin.Runtime
                 SendToPeer,
                 msg => ShowToast(msg));
 
+            Hud = gameObject.AddComponent<NativeHud>();
+            Hud.Initialize(this);
             Overlay = gameObject.AddComponent<MultiplayerOverlay>();
             Overlay.Initialize(this, options);
 
@@ -180,9 +183,10 @@ namespace GoatOverIP.Plugin.Runtime
 
         public void ShowToast(string message, float durationSeconds = 3.0f)
         {
+            _log?.Info($"[TOAST] {message}");
+            if (Hud != null && Hud.Notify(message, durationSeconds)) return;
             _toastText = message ?? string.Empty;
             _toastExpiresAt = Time.unscaledTime + durationSeconds;
-            _log?.Info($"[TOAST] {message}");
         }
 
         // ---------------- SESSION LIFECYCLE ----------------
@@ -1041,7 +1045,7 @@ namespace GoatOverIP.Plugin.Runtime
             RecomputeAndBroadcastPause();
 
             _log.Info($"Accepted Client '{info.Name}' (peer={peerId}, playerId={assignedId}, mod={modVersion}, inCrusade={inCrusade}); sending DataManager snapshot for scene '{sceneName}'.");
-            SendToPeer(peerId, PacketBuilder.BuildHandshakeAccept(assignedId, (int)PlayerFarming.Location, sceneName, inCrusade), DeliveryMode.ReliableOrdered);
+            SendToPeer(peerId, PacketBuilder.BuildHandshakeAccept(assignedId, (int)PlayerFarming.Location, sceneName, inCrusade, Session.LocalPlayerName), DeliveryMode.ReliableOrdered);
 
             // M5 Mid-Crusade drop-in: send live dungeon seed & current room so Client lands right beside Host!
             if (inCrusade && BiomeGenerator.Instance != null)
@@ -1108,7 +1112,7 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 PlayerId = ProtocolConstants.HostPlayerId,
                 PeerId = peerId,
-                Name = "Lamb",
+                Name = r.ReadString(),
                 IsLamb = true,
                 Location = hostLocation,
                 SceneName = sceneName

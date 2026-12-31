@@ -12,7 +12,7 @@ namespace GoatOverIP.Plugin.UI
         private MultiplayerRuntime _runtime;
         private LaunchOptions _options;
 
-        private bool _panelVisible = true;
+        private bool _panelVisible = true, _wasPlaying;
         private bool _useSteamMode = true;
         private string _ipInput = "127.0.0.1";
         private string _portInput = ProtocolConstants.DefaultPort.ToString();
@@ -23,7 +23,6 @@ namespace GoatOverIP.Plugin.UI
         private GUIStyle _labelStyle;
         private GUIStyle _badgeStyle;
         private GUIStyle _toastStyle;
-        private GUIStyle _arrowStyle;
 
         public void Initialize(MultiplayerRuntime runtime, LaunchOptions options)
         {
@@ -72,12 +71,6 @@ namespace GoatOverIP.Plugin.UI
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleCenter
             };
-            _arrowStyle = new GUIStyle(GUI.skin.box)
-            {
-                fontSize = 12,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter
-            };
         }
 
         private void OnGUI()
@@ -86,9 +79,24 @@ namespace GoatOverIP.Plugin.UI
             EnsureStyles();
 
             DrawToast();
-            DrawPartnerAwarenessAndPauseBanner();
-            DrawCrusadeRoomAndTempleBanners();
+            // The game has no HUD yet.
+            if (_runtime.Hud == null || !_runtime.Hud.Ready)
+            {
+                DrawPauseBanner();
+                DrawCrusadeRoomAndTempleBanners();
+            }
 
+            // Once, when both are in the game: it covers the hearts.
+            bool playing = _runtime.Session.Phase == ConnectionPhase.InGame && _runtime.Session.HasRemotePlayers;
+            if (playing && !_wasPlaying && _runtime.Arrival.Over)
+            {
+                _wasPlaying = true;
+                if (_panelVisible) _runtime.ShowToast($"Press {_options.ToggleUiKey.Value} for the connection panel.", 5f);
+                _panelVisible = false;
+            }
+            else if (!playing) _wasPlaying = false;
+
+            if (!_panelVisible && playing) return;
             if (!_panelVisible)
             {
                 GUI.Box(new Rect(10, 10, 210, 26), $"GoIP [{_options.ToggleUiKey.Value}]: {_runtime.Session.StatusMessage}", _badgeStyle);
@@ -303,7 +311,7 @@ namespace GoatOverIP.Plugin.UI
             GUILayout.EndArea();
         }
 
-        private void DrawPartnerAwarenessAndPauseBanner()
+        private void DrawPauseBanner()
         {
             SessionState s = _runtime.Session;
             if (!s.IsActive || s.Phase != ConnectionPhase.InGame) return;
@@ -313,33 +321,6 @@ namespace GoatOverIP.Plugin.UI
                 Rect banner = new Rect((Screen.width - 340f) * 0.5f, Screen.height - 46f, 340f, 30f);
                 GUI.Box(banner, "World running (both players must pause to freeze)", _badgeStyle);
             }
-
-            PlayerFarming remote = _runtime.RemotePlayers?.RemotePlayer;
-            Camera mainCam = Camera.main;
-            if (remote == null || !remote.gameObject.activeSelf || mainCam == null) return;
-
-            Vector3 screenPos = mainCam.WorldToScreenPoint(remote.transform.position + Vector3.up * 0.8f);
-            bool onScreen = screenPos.z > 0f
-                && screenPos.x >= 0f && screenPos.x <= Screen.width
-                && screenPos.y >= 0f && screenPos.y <= Screen.height;
-
-            if (onScreen) return;
-
-            if (screenPos.z < 0f)
-            {
-                screenPos.x = Screen.width - screenPos.x;
-                screenPos.y = Screen.height - screenPos.y;
-            }
-
-            float guiX = Mathf.Clamp(screenPos.x, 55f, Screen.width - 55f);
-            float guiY = Mathf.Clamp(Screen.height - screenPos.y, 40f, Screen.height - 40f);
-            RemotePlayerInfo partner = s.GetPrimaryRemote();
-            string label = partner != null ? partner.Name : (s.LocalIsLamb ? "Goat" : "Lamb");
-            float dist = _runtime.RemotePlayers.LocalPlayer != null
-                ? Vector3.Distance(_runtime.RemotePlayers.LocalPlayer.transform.position, remote.transform.position)
-                : 0f;
-
-            GUI.Box(new Rect(guiX - 45f, guiY - 14f, 90f, 28f), $"{label} {dist:0}m", _arrowStyle);
         }
     }
 }

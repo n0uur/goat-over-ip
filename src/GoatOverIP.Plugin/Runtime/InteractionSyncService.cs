@@ -16,7 +16,13 @@ namespace GoatOverIP.Plugin.Runtime
         private readonly InteractionFocusSync _focus = new InteractionFocusSync();
         private Interaction _candidate, _mirrored;
         private PlayerFarming _frozenByHold;
-        private float _nextResolve;
+        private float _nextResolve, _usedAt;
+        // The action that waits for the host's answer.
+        private int _pending;
+        // Some menus take a moment to load after the press.
+        private const float DoneAfter = 1.5f;
+        private static readonly System.Reflection.MethodInfo InteractMethod = HarmonyLib.AccessTools.Method(typeof(Interactor), "Interact");
+        private static readonly System.Reflection.MethodInfo ReadyMethod = HarmonyLib.AccessTools.Method(typeof(Interactor), "IsInStateToInteract");
         private bool Host => _runtime.Session.IsHost;
         private bool Connected => _runtime.Session.Phase == ConnectionPhase.InGame && _runtime.Session.HasRemotePlayers;
         public InteractionFocus LocalFocus => _focus.CanUse ? _focus.Local : default;
@@ -58,36 +64,84 @@ namespace GoatOverIP.Plugin.Runtime
                 Mathf.RoundToInt(pos.x * 10), Mathf.RoundToInt(pos.y * 10));
         }
 
-        // Runs between vanilla's target search and its prompt, hold and four dispatch branches.
-        // A pending target is not offered to the player until the host has seen that selection.
-        public void OnSelection(Interactor actor)
+        // ---------------- WHO MAY USE IT ----------------
+
+        // Vanilla gives a prompt to whoever stands there first and hides it from the other. That is fine on a sofa, but online the other
+        // sees a thing that does nothing. So both get the prompt, and it belongs to a player from the press until they are done.
+
+        /// <summary>The partner's name while they use what this player stands at.</summary>
+        public string UsedByPartner
         {
-            if (!Connected || _runtime.RemotePlayers.LocalPlayer?.interactor != actor) return;
-            Interaction item = actor.CurrentInteraction;
-            // Vanilla filters character-only prompts immediately after its search. Do not
-            // reserve Goat's twin podium just because Lamb is still standing beside it.
-            if (item == null || (item.GoatOnly && Host) || (item.LambOnly && !Host) || Shared(item))
+            get
             {
-                ClearSelection();
-                return;
+                PlayerFarming local = _runtime.RemotePlayers.LocalPlayer;
+                if (!Connected || local == null || _mirrored == null || !_mirrored.isActiveAndEnabled || _runtime.NativeSequencePlaying ||
+                    Vector3.Distance(_mirrored.transform.position + _mirrored.ActivatorOffset, local.transform.position) > _mirrored.ActivateDistance) return null;
+                return _runtime.Session.GetPrimaryRemote()?.Name ?? (Host ? "Goat" : "Lamb");
             }
-            if (_candidate != item || !InScope(_focus.Local))
-            {
-                _candidate = item;
-                if (_focus.Select(Host, Identify(item))) Resync();
-            }
-            if (!_focus.CanUse) actor.CurrentInteraction = null;
         }
 
-        public bool CanDispatch(Interactor actor, Interaction item)
+        /// <summary>Before a prompt's action (1 to 4) runs. False when the partner has it, or when the host still has to agree;
+        /// then it runs as soon as the answer is there.</summary>
+        internal bool CanDispatch(Interactor actor, Interaction item, int action)
         {
             if (!Connected || _runtime.RemotePlayers.LocalPlayer?.interactor != actor) return true;
-            return item != null && (Shared(item) || (_focus.CanUse && item == _candidate && InScope(_focus.Local)));
+            if (item == null) return false;
+            return Shared(item) || Claim(item, action);
+        }
+
+        private bool Claim(Interaction item, int action)
+        {
+            if (_candidate == item && !_focus.Local.Empty && InScope(_focus.Local))
+            {
+                if (!_focus.CanUse)
+                {
+                    if (action > 0) _pending = action;
+                    return false;
+                }
+                _usedAt = Time.unscaledTime;
+                return true;
+            }
+            ClearSelection();
+            bool changed = _focus.Select(Host, Identify(item));
+            if (_focus.Local.Empty)
+            {
+                if (changed) Resync();
+                return false;
+            }
+            _candidate = item;
+            _usedAt = Time.unscaledTime;
+            _pending = _focus.CanUse ? 0 : action;
+            Resync();
+            return _focus.CanUse;
+        }
+
+        // The host agreed: the press from a moment ago counts now.
+        private void RunPending()
+        {
+            int action = _pending;
+            _pending = 0;
+            Interactor actor = _runtime.RemotePlayers.LocalPlayer?.interactor;
+            if (action == 0 || actor == null || _candidate == null || !_candidate.isActiveAndEnabled) return;
+            if (action == 1)
+            {
+                InteractMethod.Invoke(actor, new object[] { _candidate });
+                return;
+            }
+            if (!(bool)ReadyMethod.Invoke(actor, null)) return;
+            StateMachine state = _runtime.RemotePlayers.LocalPlayer.state;
+            if (action == 2) _candidate.OnSecondaryInteract(state);
+            else if (action == 3) _candidate.OnThirdInteract(state);
+            else _candidate.OnFourthInteract(state);
         }
 
         private void ClearSelection()
         {
             _candidate = null;
+            _pending = 0;
+            if (_focus.Local.Empty) return;
+            // What it changed must be there before the partner may use the same thing.
+            if (Connected) _runtime.CultState.Flush();
             if (_focus.Select(Host, default) && Connected) Resync();
         }
 
@@ -102,6 +156,7 @@ namespace GoatOverIP.Plugin.Runtime
             }
             if (Host) Resync();
             else if (!_focus.Local.Empty && _focus.Local.Equals(_focus.Remote)) ClearSelection();
+            else if (_focus.CanUse && _pending != 0) RunPending();
             Mirror();
         }
 
@@ -110,6 +165,9 @@ namespace GoatOverIP.Plugin.Runtime
         public void Tick()
         {
             var local = _runtime.RemotePlayers.LocalPlayer;
+            Interaction near = local != null && local.interactor != null ? local.interactor.CurrentInteraction : null;
+            // Holding a button down claims it from the start.
+            if (near != null && near.HoldToInteract && near.HoldBegun && near.HoldProgress > 0f && !Shared(near) && _candidate != near && _focus.Local.Empty) Claim(near, 0);
             if (!_focus.Local.Empty)
             {
                 if (_candidate == null || !_candidate.isActiveAndEnabled || !InScope(_focus.Local) || MMTransition.IsPlaying)
@@ -118,11 +176,11 @@ namespace GoatOverIP.Plugin.Runtime
                 {
                     bool holding = _candidate.FreezeCoopPlayersOnHoldToInteract && _candidate.HoldBegun && _focus.CanUse;
                     if (holding != _focus.Holding && _focus.Select(Host, _focus.Local, holding)) Resync();
-                    // Interactor clears the prompt while a menu owns input. Keep the focus until native control resumes.
-                    if (_focus.CanUse && local.interactor != null && local.interactor.CurrentInteraction == null &&
-                        !local.GoToAndStopping && !_runtime.NativeSequencePlaying && UIMenuBase.ActiveMenus.Count == 0 &&
-                        (local.state.CURRENT_STATE == StateMachine.State.Idle || local.state.CURRENT_STATE == StateMachine.State.Moving) &&
-                        local.interactor.PreviousInteraction == _candidate) ClearSelection();
+                    bool busy = _candidate.HoldBegun || local.GoToAndStopping || _runtime.NativeSequencePlaying || UIMenuBase.ActiveMenus.Count > 0 ||
+                        (local.state.CURRENT_STATE != StateMachine.State.Idle && local.state.CURRENT_STATE != StateMachine.State.Moving);
+                    if (busy && _focus.CanUse) _usedAt = Time.unscaledTime;
+                    // Done, or the host never answered.
+                    else if (Time.unscaledTime - _usedAt > DoneAfter) ClearSelection();
                 }
             }
             Mirror();
@@ -193,6 +251,7 @@ namespace GoatOverIP.Plugin.Runtime
             ClearMirror();
             _focus.Reset();
             _candidate = null;
+            _pending = 0;
             _nextResolve = 0;
         }
     }

@@ -87,7 +87,7 @@ namespace GoatOverIP.Core.Net
 
     public static class ProtocolConstants
     {
-        public const int ProtocolVersion = 5;
+        public const int ProtocolVersion = 6;
         public const string ConnectionKey = "GOIP_V1";
         public const int DefaultPort = 7777;
         public const int SnapshotChunkSize = 32 * 1024;

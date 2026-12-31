@@ -415,6 +415,7 @@ namespace GoatOverIP.Plugin.Runtime
                 [nameof(MiniBossManager)] = typeof(MiniBossManager),
                 [nameof(OtherMinibossManager)] = typeof(OtherMinibossManager),
                 [nameof(DeathCatController)] = typeof(DeathCatController),
+                [nameof(Interaction_Follower)] = typeof(Interaction_Follower),
                 [nameof(Interaction_FollowerSpawn)] = typeof(Interaction_FollowerSpawn),
                 [nameof(DungeonLeaderMechanics)] = typeof(DungeonLeaderMechanics)
             };
@@ -488,12 +489,12 @@ namespace GoatOverIP.Plugin.Runtime
 
         // MiniBossManager waits on the native rescue object's destruction before showing
         // the reward chest. Run the conversion on both copies, using the host's recruit.
-        internal bool BeforeRecruit(Interaction_FollowerSpawn source, StateMachine state)
+        internal bool BeforeRecruit(Interaction source, StateMachine state, FollowerInfo info)
         {
             if (!Connected || BiomeGenerator.Instance == null) return true;
             // Interaction_FirstFreeFollower is shared as a whole and calls this at its end.
             if (source is Interaction_FirstFreeFollower && _started.ContainsKey(source.GetInstanceID())) return true;
-            if (!PartnerHere || source._followerInfo == null || !source.Interactable) return false;
+            if (!PartnerHere || info == null || !source.Interactable) return false;
             if (!Host && !_replaying)
             {
                 SendTrigger(source, state.GetComponent<PlayerFarming>());
@@ -519,6 +520,8 @@ namespace GoatOverIP.Plugin.Runtime
             };
             if (Host && source is Interaction_FollowerSpawn spawn)
                 trigger.Recruit = MessagePackSerializer.Serialize(spawn._followerInfo, MPSerialization.options);
+            if (Host && source is Interaction_Follower rescued)
+                trigger.Recruit = MessagePackSerializer.Serialize(rescued.followerInfo, MPSerialization.options);
             Send(CutsceneMessage.Trigger, trigger.Write);
             _log.Info($"[CUTSCENE] Triggered {trigger.Component} '{trigger.Target.Path}' in {trigger.Scope}.");
         }
@@ -602,6 +605,14 @@ namespace GoatOverIP.Plugin.Runtime
                 }
                 switch (target)
                 {
+                    case Interaction_Follower rescued:
+                        if (!Host)
+                        {
+                            if (trigger.Recruit.Length == 0) return;
+                            rescued.followerInfo = MessagePackSerializer.Deserialize<FollowerInfo>(trigger.Recruit, MPSerialization.options);
+                        }
+                        rescued.OnInteract(actor.state);
+                        break;
                     case Interaction_FollowerSpawn recruit:
                         if (!Host)
                         {

@@ -448,7 +448,6 @@ public sealed class CoopTrial : BaseUnityPlugin
             else
             {
                 yield return new WaitUntil(() => Partner(who + "Target"));
-                yield return new WaitUntil(() => Remote.interactor.CurrentInteraction is Interaction_WeaponSelectionPodium focus && focus.Type == kind);
                 Mark(who + "Focus");
             }
             PlayerFarming wearer = lamb == _host ? Local : Remote;
@@ -575,7 +574,11 @@ public sealed class CoopTrial : BaseUnityPlugin
         _watchable = false;
         Mark("arrived");
         yield return new WaitUntil(() => Partner("arrived"));
-        if (Only("join")) yield break;
+        if (Only("join"))
+        {
+            yield return Hud();
+            yield break;
+        }
 
         if (_host)
         {
@@ -759,6 +762,102 @@ public sealed class CoopTrial : BaseUnityPlugin
             }
             yield return null;
         }
+    }
+
+    private IEnumerator Picture(string name)
+    {
+        yield return new WaitForSecondsRealtime(0.8f);
+        ScreenCapture.CaptureScreenshot(FileName(_role, "hud-" + name + ".png"));
+        yield return new WaitForSecondsRealtime(0.4f);
+        Mark("pictured-" + name);
+        yield return new WaitUntil(() => Partner("pictured-" + name));
+    }
+
+    // The arrow, a notification, a question, and one thing that both want at the same moment.
+    private IEnumerator Hud()
+    {
+        _watchable = true;
+        yield return new WaitUntil(() => !LetterBox.IsPlaying && !MP.Runtime.NativeSequencePlaying && Local.state.CURRENT_STATE == StateMachine.State.Idle);
+        foreach (int action in new[] { 9, 68, 67, 66 })
+            MP.Log.Info($"[trial] action {action}: " + string.Join(", ", Local.rewiredPlayer.controllers.maps.ElementMapsWithAction(action, false).Select(m => $"{m.controllerMap.controllerType}/{m.controllerMap.categoryId} '{m.elementIdentifierName}'")));
+        if (!MP.Runtime.Hud.Ready) throw new Exception("The game's prompt could not be copied");
+        yield return Picture("plain");
+
+        Vector3 home = Local.transform.position;
+        if (!_host) Local.transform.position = home + new Vector3(20f, -6f);
+        for (float end = Time.realtimeSinceStartup + 6f; ;)
+        {
+            var pointer = Field<UnityEngine.UI.Image>(HUD_Manager.Instance, PlayerFarming.players[0] == Remote ? "_playerOneWidget" : "_playerTwoWidget");
+            if (pointer.gameObject.activeInHierarchy) break;
+            if (Time.realtimeSinceStartup > end)
+            {
+                ScreenCapture.CaptureScreenshot(FileName(_role, "hud-arrow.png"));
+                yield return new WaitForSecondsRealtime(0.4f);
+                throw new Exception($"Nothing points to the partner: {string.Join("; ", PlayerFarming.players.Select(p => $"{p.name} at {p.transform.position:F1} on screen={p.IsPlayerWithinScreenView(out Vector3 at)} {at:F0}"))} of {Screen.width}x{Screen.height}, " +
+                    $"camera {CameraManager.instance.CameraRef.transform.position:F1}, hud={HUD_Manager.Instance.isActiveAndEnabled} hidden={HUD_Manager.Instance.Hidden} paused={MonoSingleton<UIManager>.Instance.IsPaused} box={LetterBox.IsPlaying} over={MP.Runtime.Arrival.Over} here={Remote.gameObject.activeInHierarchy}");
+            }
+            yield return null;
+        }
+        yield return Picture("arrow");
+        Local.transform.position = home;
+        Mark("back");
+        yield return new WaitUntil(() => Partner("back"));
+
+        MP.Runtime.ShowToast("Goat joined the Cult!", 4f);
+        yield return Picture("note");
+
+        var places = MP.Runtime.SplitLocationSync;
+        if (_host)
+        {
+            Traverse t = Traverse.Create(places);
+            t.Field("_templeTouched").SetValue(Local.transform.position);
+            t.Method("Propose", new[] { typeof(bool) }).GetValue(true);
+        }
+        yield return new WaitUntil(() => places.Temple.ActiveProposal != null);
+        yield return Picture("question");
+        MP.Log.Info($"[trial] question keys: '{MP.Runtime.Hud.QuestionKeys}'");
+        if (MP.Runtime.Hud.QuestionKeys != "T") throw new Exception($"The question asks for the wrong key: '{MP.Runtime.Hud.QuestionKeys}'");
+        if (!_host) places.RespondToTempleProposal(false);
+        yield return new WaitUntil(() => places.Temple.ActiveProposal == null);
+
+        var circle = UnityEngine.Object.FindObjectOfType<Interaction_BaseTeleporter>();
+        Local.transform.position = circle.transform.position + circle.ActivatorOffset + new Vector3(_host ? -0.4f : 0.4f, 0f);
+        for (float end = Time.realtimeSinceStartup + 8f; Local.interactor.CurrentInteraction != circle;)
+        {
+            if (Time.realtimeSinceStartup > end) throw new Exception($"No prompt while the partner stands there too: {Local.interactor.CurrentInteraction}");
+            yield return null;
+        }
+        Mark("bothSee", MP.Runtime.Session.LocalPlayerName);
+        yield return new WaitUntil(() => Partner("bothSee"));
+        yield return Picture("both");
+        AccessTools.Method(typeof(Interactor), "Interact").Invoke(Local.interactor, new object[] { circle });
+        yield return new WaitForSecondsRealtime(0.5f);
+        bool mine = !MP.Runtime.InteractionSync.LocalFocus.Empty;
+        string user = MP.Runtime.InteractionSync.UsedByPartner;
+        Mark("won", mine.ToString());
+        yield return new WaitUntil(() => Partner("won"));
+        MP.Log.Info($"[trial] both pressed: mine={mine} used by {user ?? "nobody"} menus={UIMenuBase.ActiveMenus.Count}");
+        if (ReadPartner("won") == mine.ToString()) throw new Exception(mine ? "Both use it" : "Nobody may use it");
+        if (!mine && (user == null || user != ReadPartner("bothSee"))) throw new Exception($"Wrong busy name: {user}");
+        if (!mine && UIMenuBase.ActiveMenus.Count > 0) throw new Exception("The menu opened for the one who was too late");
+        yield return Picture("used");
+        if (mine)
+        {
+            // The Lamb sinks into the circle first; then the map opens, and closing it brings them back.
+            for (float end = Time.realtimeSinceStartup + 10f; UIMenuBase.ActiveMenus.Count == 0 || UIMenuBase.ActiveMenus[0].IsShowing;)
+            {
+                if (Time.realtimeSinceStartup > end) throw new Exception("The map does not open");
+                yield return null;
+            }
+            yield return new WaitForSecondsRealtime(1f);
+            UIMenuBase.ActiveMenus[UIMenuBase.ActiveMenus.Count - 1].OnCancelButtonInput();
+        }
+        for (float end = Time.realtimeSinceStartup + 25f; !MP.Runtime.InteractionSync.LocalFocus.Empty || Local.interactor.CurrentInteraction != circle;)
+        {
+            if (Time.realtimeSinceStartup > end) throw new Exception($"The prompt does not come back: {Local.interactor.CurrentInteraction}, {Local.state.CURRENT_STATE}, menus={UIMenuBase.ActiveMenus.Count}");
+            yield return null;
+        }
+        _watchable = false;
     }
 
     private static IEnumerator CloseMenus()

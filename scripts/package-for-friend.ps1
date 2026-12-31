@@ -1,6 +1,6 @@
 param(
     [string]$GameDir = "P:\SteamLibrary\steamapps\common\Cult of the Lamb",
-    [string]$OutZip = (Join-Path $PSScriptRoot "..\dist\GoatOverIP-v0.1.0-alpha-ForFriend.zip")
+    [string]$OutZip = (Join-Path $PSScriptRoot "..\dist\GoatOverIP-v0.2.1-alpha-ForFriend.zip")
 )
 
 $ErrorActionPreference = 'Stop'

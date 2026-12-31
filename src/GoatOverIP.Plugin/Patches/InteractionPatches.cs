@@ -9,32 +9,49 @@ namespace GoatOverIP.Plugin.Patches
     [HarmonyPatch]
     internal static class InteractionPatches
     {
-        // Vanilla dispatches secondary/third/fourth actions directly in Update, and primary
-        // actions virtually on subclasses. Filtering the native selection covers all of them.
+        // Vanilla runs the second, third and fourth action of a prompt right in Update, on the interaction itself.
         [HarmonyTranspiler, HarmonyPatch(typeof(Interactor), "Update")]
-        private static IEnumerable<CodeInstruction> FilterSelection(IEnumerable<CodeInstruction> instructions)
+        private static IEnumerable<CodeInstruction> GateActions(IEnumerable<CodeInstruction> instructions)
         {
-            var filter = AccessTools.Method(typeof(InteractionPatches), nameof(OnSelection));
-            int searches = 0;
+            var gates = new Dictionary<string, string>
+            {
+                [nameof(Interaction.OnSecondaryInteract)] = nameof(Second),
+                [nameof(Interaction.OnThirdInteract)] = nameof(Third),
+                [nameof(Interaction.OnFourthInteract)] = nameof(Fourth)
+            };
+            int found = 0;
             foreach (var instruction in instructions)
             {
-                yield return instruction;
-                if (instruction.operand is MethodInfo method && method.DeclaringType == typeof(Interactor) &&
-                    method.Name == "GetClosestInteraction" && method.IsGenericMethod)
+                if (instruction.operand is MethodInfo method && method.DeclaringType == typeof(Interaction) && gates.TryGetValue(method.Name, out string gate))
                 {
-                    searches++;
-                    yield return new CodeInstruction(OpCodes.Ldarg_0);
-                    yield return new CodeInstruction(OpCodes.Call, filter);
+                    found++;
+                    yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(instruction);
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(InteractionPatches), gate);
                 }
+                yield return instruction;
             }
-            if (searches == 0) throw new MissingMethodException("Interactor.Update no longer selects an interaction");
+            if (found != 3) throw new MissingMethodException("Interactor.Update no longer runs the other actions of a prompt");
         }
 
-        private static void OnSelection(Interactor actor) => Plugin.Runtime?.InteractionSync?.OnSelection(actor);
+        private static bool May(Interactor actor, Interaction item, int action) => Plugin.Runtime?.InteractionSync?.CanDispatch(actor, item, action) ?? true;
 
-        // The end-of-frame coroutine can still run after losing focus or leaving a room.
+        private static void Second(Interaction item, StateMachine state, Interactor actor)
+        {
+            if (May(actor, item, 2)) item.OnSecondaryInteract(state);
+        }
+
+        private static void Third(Interaction item, StateMachine state, Interactor actor)
+        {
+            if (May(actor, item, 3)) item.OnThirdInteract(state);
+        }
+
+        private static void Fourth(Interaction item, StateMachine state, Interactor actor)
+        {
+            if (May(actor, item, 4)) item.OnFourthInteract(state);
+        }
+
         [HarmonyPrefix, HarmonyPatch(typeof(Interactor), "Interact")]
-        private static bool Interact(Interactor __instance, Interaction interaction) =>
-            Plugin.Runtime?.InteractionSync?.CanDispatch(__instance, interaction) ?? true;
+        private static bool Interact(Interactor __instance, Interaction interaction) => May(__instance, interaction, 1);
     }
 }
