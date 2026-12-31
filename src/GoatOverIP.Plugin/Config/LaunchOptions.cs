@@ -22,6 +22,8 @@ namespace GoatOverIP.Plugin.Config
         public string PlayerName { get; private set; } = string.Empty;
         public string LogDirectory { get; private set; } = string.Empty;
         public bool HasWindowRect { get; private set; }
+        /// <summary>Part of the name of the display the window belongs on. Empty for the one it opened on.</summary>
+        public string WinDisplay { get; private set; } = string.Empty;
         public int WinX { get; private set; }
         public int WinY { get; private set; }
         public int WinW { get; private set; }
@@ -111,6 +113,10 @@ namespace GoatOverIP.Plugin.Config
                 {
                     opts.LogDirectory = logDir.Trim().Trim('"');
                 }
+                else if (TryParseValue(arg, "--mp-display=", out string displayName))
+                {
+                    opts.WinDisplay = displayName.Trim().Trim('"');
+                }
                 else if (TryParseValue(arg, "--mp-win=", out string rectStr))
                 {
                     string[] parts = rectStr.Split(',');
@@ -181,15 +187,24 @@ namespace GoatOverIP.Plugin.Config
 
         private void PlaceOnMac()
         {
-            if (Screen.width != WinW || Screen.height != WinH || Screen.fullScreenMode != FullScreenMode.Windowed)
+            // Sizes are asked for in points and reported in pixels, and positions are pixels. On a Retina display that is twice as many.
+            int scale = Mathf.Max(1, Mathf.RoundToInt(Screen.width / (float)WinW));
+            if (Screen.width != WinW * scale || Screen.height != WinH * scale || Screen.fullScreenMode != FullScreenMode.Windowed)
             {
                 Screen.SetResolution(WinW, WinH, FullScreenMode.Windowed);
             }
             DisplayInfo display = Screen.mainWindowDisplayInfo;
+            if (WinDisplay.Length > 0)
+            {
+                var displays = new System.Collections.Generic.List<DisplayInfo>();
+                Screen.GetDisplayLayout(displays);
+                foreach (DisplayInfo one in displays)
+                    if (one.name != null && one.name.IndexOf(WinDisplay, StringComparison.OrdinalIgnoreCase) >= 0) display = one;
+            }
             // A window that would hang over the right edge moves left just enough to stay visible.
-            int x = Mathf.Clamp(WinX, 0, Mathf.Max(0, display.width - WinW));
-            Screen.MoveMainWindowTo(display, new Vector2Int(x, WinY));
-            Plugin.Log?.Info($"Window placed at {x},{WinY} on a display of {display.width}x{display.height}.");
+            int x = Mathf.Clamp(WinX * scale, 0, Mathf.Max(0, display.width - WinW * scale));
+            Screen.MoveMainWindowTo(display, new Vector2Int(x, WinY * scale));
+            Plugin.Log?.Info($"Window placed at {x},{WinY * scale} on {display.name}, {display.width}x{display.height}.");
         }
 
         [DllImport("user32.dll")]

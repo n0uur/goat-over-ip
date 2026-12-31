@@ -36,6 +36,15 @@ namespace GoatOverIP.Plugin.Patches
             if (Plugin.Options?.AutoStart == true) __result = OpenMenu();
         }
 
+        // The game's own setting is fullscreen on the main display. A launch that says where its window belongs never gets there.
+        [HarmonyPrefix, HarmonyPatch(typeof(ScreenUtilities), nameof(ScreenUtilities.ApplyScreenSettings))]
+        private static bool StayInWindow()
+        {
+            if (Plugin.Options?.HasWindowRect != true) return true;
+            if (SettingsManager.Settings != null) ScreenUtilities.ApplyVSyncSettings();
+            return false;
+        }
+
         private static IEnumerator OpenMenu()
         {
             yield return new WaitForEndOfFrame();
