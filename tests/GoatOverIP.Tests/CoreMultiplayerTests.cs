@@ -51,7 +51,12 @@ namespace GoatOverIP.Tests
                 SpineScaleX = -1f,
                 CarryingDeadFollowerId = 17,
                 Location = 1,
-                IsInLocalMenu = true
+                IsInLocalMenu = true,
+                SpinePlay = 200,
+                Aim = 2,
+                AimScaleX = 2.5f,
+                AimScaleY = 1f,
+                AimAngle = 271f
             };
 
             byte[] bytes = original.Serialize();
@@ -73,6 +78,11 @@ namespace GoatOverIP.Tests
             Assert.Equal(original.SpineScaleX, decoded.SpineScaleX);
             Assert.Equal(original.CarryingDeadFollowerId, decoded.CarryingDeadFollowerId);
             Assert.Equal(original.Location, decoded.Location);
+            Assert.Equal(original.SpinePlay, decoded.SpinePlay);
+            Assert.Equal(original.Aim, decoded.Aim);
+            Assert.Equal(original.AimScaleX, decoded.AimScaleX);
+            Assert.Equal(original.AimScaleY, decoded.AimScaleY);
+            Assert.Equal(original.AimAngle, decoded.AimAngle);
             Assert.Equal(original.IsInLocalMenu, decoded.IsInLocalMenu);
             Assert.False(reader.HasMore);
         }

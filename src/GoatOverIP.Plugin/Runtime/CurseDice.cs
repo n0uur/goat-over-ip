@@ -9,7 +9,8 @@ namespace GoatOverIP.Plugin.Runtime
     // Both machines know how the bomb was aimed, and that decides the dice.
     internal static class CurseDice
     {
-        private static readonly AccessTools.FieldRef<PlayerSpells, Transform> SpellParent = AccessTools.FieldRefAccess<PlayerSpells, Transform>("spellParent");
+        private static readonly Func<PlayerSpells, Transform> SpellParent = AccessTools.MethodDelegate<Func<PlayerSpells, Transform>>(
+            AccessTools.PropertyGetter(typeof(PlayerSpells), "spellParent"));
         private static readonly ConditionalWeakTable<PoisonBomb, object> Seeds = new ConditionalWeakTable<PoisonBomb, object>();
 
         internal static int SeedOf(float angle, Vector3 target)

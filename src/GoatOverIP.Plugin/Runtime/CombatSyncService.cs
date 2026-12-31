@@ -689,6 +689,50 @@ namespace GoatOverIP.Plugin.Runtime
             partner.health.untouchable = untouchable;
         }
 
+        // ---------------- BLUNDERBUSS ----------------
+
+        private static readonly System.Reflection.MethodInfo Shoot = AccessTools.Method(typeof(PlayerWeapon), "DoBlunderbussAttack");
+
+        /// <summary>For the trial.</summary>
+        internal int ShotsShown { get; private set; }
+
+        // Bullets left before the shot, or -1 for a gun that has not been used yet and loads itself.
+        internal static float BulletsOf(PlayerFarming player) =>
+            Gun(player) is BlunderAmmo gun && gun != null && gun.gameObject.activeSelf ? gun.blunderAmmo : -1f;
+
+        private static BlunderAmmo Gun(PlayerFarming player) => player != null && player.playerWeapon != null ? player.playerWeapon.blunderAmmo : null;
+
+        // The muzzle flash, the bullets above the head and the click of an empty gun come from the attack itself, not from its animation.
+        internal void OnShot(PlayerFarming player, float bullets, float power, Vector3 scale, Health.AttackTypes type, bool heavy)
+        {
+            if (!Connected || player != Local || Encounter.Room == 0) return;
+            NetWriter w = Encounter.Begin(EncounterMessage.GunShot, 48);
+            w.WriteSingle(player.state.facingAngle);
+            w.WriteSingle(bullets);
+            w.WriteSingle(power);
+            EncounterValues.Write(w, scale);
+            w.WriteInt32((int)type);
+            w.WriteBool(heavy);
+            Encounter.Send(w);
+        }
+
+        private void ReceiveShot(NetReader r)
+        {
+            float angle = r.ReadSingle(), bullets = r.ReadSingle(), power = r.ReadSingle();
+            Vector3 scale = EncounterValues.ReadVector3(r);
+            var type = (Health.AttackTypes)r.ReadInt32();
+            bool heavy = r.ReadBool();
+            PlayerFarming partner = Partner;
+            if (partner == null || !partner.gameObject.activeInHierarchy || partner.IsKnockedOut || Gun(partner) == null) return;
+            WeaponData gun = EquipmentManager.GetWeaponData(partner.currentWeapon);
+            if (gun == null || gun.PrimaryEquipmentType != EquipmentType.Blunderbuss) return;
+            partner.state.facingAngle = partner.state.LookAngle = angle;
+            Gun(partner).Init(partner);
+            if (bullets >= 0f) Gun(partner).blunderAmmo = bullets;
+            using (EncounterContext.Unmirrored()) Shoot.Invoke(partner.playerWeapon, new object[] { power, scale, type, heavy });
+            ShotsShown++;
+        }
+
         // ---------------- ENCOUNTER MESSAGES ----------------
 
         internal bool HandleEncounter(EncounterMessage kind, uint room, NetReader r)
@@ -734,6 +778,9 @@ namespace GoatOverIP.Plugin.Runtime
                     return true;
                 case EncounterMessage.CurseCast:
                     if (current) ReceiveCurse(r);
+                    return true;
+                case EncounterMessage.GunShot:
+                    if (current) ReceiveShot(r);
                     return true;
                 default:
                     return false;

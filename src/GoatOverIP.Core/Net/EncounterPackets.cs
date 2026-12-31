@@ -31,7 +31,8 @@ namespace GoatOverIP.Core.Net
         // Either way.
         HazardStruck = 50,
         BreakableBroken = 51,
-        CurseCast = 52
+        CurseCast = 52,
+        GunShot = 53
     }
 
     public static class EncounterPackets

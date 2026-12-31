@@ -80,6 +80,15 @@ namespace GoatOverIP.Plugin.Patches
                 Sync?.OnCurseCast(__instance, __state, smallScale, isFromFamiliar);
         }
 
+        [HarmonyPatch(typeof(PlayerWeapon), "DoBlunderbussAttack")]
+        private static class GunPatch
+        {
+            private static void Prefix(PlayerWeapon __instance, out float __state) => __state = CombatSyncService.BulletsOf(__instance.playerFarming);
+
+            private static void Postfix(PlayerWeapon __instance, float power, Vector3 scale, Health.AttackTypes attackType, bool heavy, float __state) =>
+                Sync?.OnShot(__instance.playerFarming, __state, power, scale, attackType, heavy);
+        }
+
         [HarmonyPatch(typeof(PoisonBomb), "BombLanded")]
         private static class GoopPoolPatch
         {

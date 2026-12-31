@@ -18,6 +18,13 @@ namespace GoatOverIP.Core.Net
         public int CarryingDeadFollowerId;
         public int Location;
         public bool IsInLocalMenu;
+        // Counts up whenever an animation that plays once begins, also when it is the same one again.
+        public byte SpinePlay;
+        // The arrow of an aimed curse (1), heavy attack (2) or weapon (3). Zero: none.
+        public byte Aim;
+        public float AimScaleX;
+        public float AimScaleY;
+        public float AimAngle;
 
         public byte[] Serialize()
         {
@@ -37,6 +44,11 @@ namespace GoatOverIP.Core.Net
             w.WriteInt32(CarryingDeadFollowerId);
             w.WriteInt32(Location);
             w.WriteBool(IsInLocalMenu);
+            w.WriteByte(SpinePlay);
+            w.WriteByte(Aim);
+            w.WriteSingle(AimScaleX);
+            w.WriteSingle(AimScaleY);
+            w.WriteSingle(AimAngle);
             return w.ToArray();
         }
 
@@ -58,7 +70,12 @@ namespace GoatOverIP.Core.Net
                 SpineScaleX = r.ReadSingle(),
                 CarryingDeadFollowerId = r.ReadInt32(),
                 Location = r.ReadInt32(),
-                IsInLocalMenu = r.ReadBool()
+                IsInLocalMenu = r.ReadBool(),
+                SpinePlay = r.ReadByte(),
+                Aim = r.ReadByte(),
+                AimScaleX = r.ReadSingle(),
+                AimScaleY = r.ReadSingle(),
+                AimAngle = r.ReadSingle()
             };
         }
     }

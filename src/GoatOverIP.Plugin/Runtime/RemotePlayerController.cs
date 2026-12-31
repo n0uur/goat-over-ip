@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using GoatOverIP.Core.Net;
 using GoatOverIP.Core.Session;
 using MMTools;
@@ -22,6 +23,11 @@ namespace GoatOverIP.Plugin.Runtime
         private float _targetFacingAngle;
         private string _lastAppliedAnim = string.Empty;
         private bool _hasTargetPos;
+        // The one-shot animations of this player, counted for the partner, and of the partner as far as shown here.
+        private byte _plays, _shownPlay;
+        private TrackEntry _playing;
+        private float _playedFor;
+        private byte _aim;
 
         public PlayerFarming LocalPlayer { get; private set; }
         public PlayerFarming RemotePlayer { get; private set; }
@@ -80,6 +86,7 @@ namespace GoatOverIP.Plugin.Runtime
             }
 
             RefreshPlayerReferences();
+            CountPlays();
 
             if (LocalPlayer != null)
             {
@@ -365,6 +372,9 @@ namespace GoatOverIP.Plugin.Runtime
                 RemotePlayer.transform.position = _targetPos;
             }
 
+            TrackEntry before = RemotePlayer.Spine != null ? RemotePlayer.Spine.AnimationState?.GetCurrent(0) : null;
+            string beforeName = before?.Animation?.Name;
+            float beforeTime = before?.TrackTime ?? 0f;
             if (RemotePlayer.state != null)
             {
                 RemotePlayer.state.facingAngle = state.FacingAngle;
@@ -374,8 +384,11 @@ namespace GoatOverIP.Plugin.Runtime
                 {
                     RemotePlayer.state.CURRENT_STATE = targetState;
                     // The native animator answers that with an animation of its own. A step between two updates begins and ends with the
-                    // same one over there, so it has to be put back here. One that plays only once must not begin again.
+                    // same one over there, so it has to be put back here. One that plays only once goes on where it was.
                     if (state.SpineLoop) _lastAppliedAnim = string.Empty;
+                    else if (beforeName == state.SpineAnim && state.SpinePlay == _shownPlay && !RemotePlayer.state.LockStateChanges &&
+                        RemotePlayer.Spine?.AnimationState?.GetCurrent(0) is TrackEntry now && now.Animation?.Name != beforeName)
+                        RemotePlayer.Spine.AnimationState.SetAnimation(0, beforeName, false).TrackTime = beforeTime;
                 }
             }
 
@@ -393,13 +406,16 @@ namespace GoatOverIP.Plugin.Runtime
                 bool scripted = RemotePlayer.state != null && RemotePlayer.state.LockStateChanges &&
                     RemotePlayer.state.CURRENT_STATE == StateMachine.State.CustomAnimation;
                 // The partner may finish a moment later than here, which is no reason to begin the same animation again.
+                bool again = !state.SpineLoop && state.SpinePlay != _shownPlay;
+                _shownPlay = state.SpinePlay;
                 if (scripted) _lastAppliedAnim = RemotePlayer.Spine.AnimationState?.GetCurrent(0)?.Animation?.Name ?? string.Empty;
-                else if (!string.IsNullOrEmpty(state.SpineAnim) && state.SpineAnim != _lastAppliedAnim)
+                else if (!string.IsNullOrEmpty(state.SpineAnim) && (again || state.SpineAnim != _lastAppliedAnim))
                 {
                     try
                     {
                         TrackEntry current = RemotePlayer.Spine.AnimationState?.GetCurrent(0);
-                        if (current == null || current.Animation == null || current.Animation.Name != state.SpineAnim)
+                        // A curse or shot repeated here has begun it already.
+                        if (current == null || current.Animation == null || current.Animation.Name != state.SpineAnim || again && current.TrackTime > JustBegun)
                         {
                             RemotePlayer.Spine.AnimationState?.SetAnimation(0, state.SpineAnim, state.SpineLoop);
                         }
@@ -411,6 +427,49 @@ namespace GoatOverIP.Plugin.Runtime
                     }
                 }
             }
+            ShowAim(state);
+        }
+
+        private const float JustBegun = 0.2f;
+
+        private void CountPlays()
+        {
+            TrackEntry track = LocalPlayer != null && LocalPlayer.Spine != null ? LocalPlayer.Spine.AnimationState?.GetCurrent(0) : null;
+            float time = track?.TrackTime ?? 0f;
+            // Finished entries are used again by the animation library, so the clock has to be watched too.
+            if (track != null && !track.Loop && (track != _playing || time < _playedFor)) _plays++;
+            _playing = track;
+            _playedFor = time;
+        }
+
+        private static List<CurseChargeBar> Arrows(PlayerFarming player, byte aim) =>
+            aim == 1 ? player.CurseChargeBars : aim == 2 ? player.HeavyChargeBars : player.WeaponChargeBars;
+
+        private static void ReadAim(PlayerFarming player, ref PlayerStatePacket packet)
+        {
+            for (byte aim = 1; aim <= 3; aim++)
+            {
+                List<CurseChargeBar> arrows = Arrows(player, aim);
+                if (arrows == null || arrows.Count == 0 || arrows[0] == null || !arrows[0].gameObject.activeSelf) continue;
+                Transform arrow = arrows[0].AimingRecticule.transform;
+                packet.Aim = aim;
+                packet.AimScaleX = arrow.localScale.x;
+                packet.AimScaleY = arrow.localScale.y;
+                packet.AimAngle = arrow.eulerAngles.z;
+                return;
+            }
+        }
+
+        private void ShowAim(PlayerStatePacket state)
+        {
+            if (_aim != 0 && _aim != state.Aim) foreach (CurseChargeBar arrow in Arrows(RemotePlayer, _aim)) arrow.HideProjectileCharge();
+            _aim = state.Aim <= 3 ? state.Aim : (byte)0;
+            if (_aim == 0) return;
+            if (_aim == 1 && RemotePlayer.currentCurse == EquipmentType.None) return;
+            if (_aim == 1) RemotePlayer.ShowProjectileChargeBars();
+            else if (_aim == 2) RemotePlayer.ShowHeavyAttackProjectileChargeBars();
+            else RemotePlayer.ShowWeaponChargeBars();
+            Arrows(RemotePlayer, _aim)[0].SetAimingRecticuleScaleAndRotation(new Vector3(state.AimScaleX, state.AimScaleY, 1f), new Vector3(0f, 0f, state.AimAngle));
         }
 
         private void DriveRemoteAvatar(float deltaTime)
@@ -472,7 +531,7 @@ namespace GoatOverIP.Plugin.Runtime
                 velY = pf.playerController.yDir;
             }
 
-            return new PlayerStatePacket
+            var packet = new PlayerStatePacket
             {
                 PlayerId = _session.LocalPlayerId,
                 Sequence = sequence,
@@ -488,8 +547,11 @@ namespace GoatOverIP.Plugin.Runtime
                 SpineScaleX = scaleX,
                 CarryingDeadFollowerId = pf.CarryingDeadFollowerID,
                 Location = (int)PlayerFarming.Location,
-                IsInLocalMenu = isInLocalMenu
+                IsInLocalMenu = isInLocalMenu,
+                SpinePlay = _plays
             };
+            ReadAim(pf, ref packet);
+            return packet;
         }
 
         public bool TryWarpLocalToPartner()
