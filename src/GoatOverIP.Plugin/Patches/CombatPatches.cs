@@ -100,6 +100,15 @@ namespace GoatOverIP.Plugin.Patches
             }
         }
 
+        // Native restores the front view for somebody who stands looking away, so after a revive they never turn their back again.
+        [HarmonyPostfix, HarmonyPatch(typeof(PlayerController), nameof(PlayerController.ResetSpecificMovementAnimations))]
+        private static void RestoreNorthIdle(PlayerFarming ___playerFarming)
+        {
+            if (Plugin.Runtime?.Session?.IsActive != true || ___playerFarming?.simpleSpineAnimator == null) return;
+            Spine.Unity.AnimationReferenceAsset away = ___playerFarming.simpleSpineAnimator.GetAnimationReference("idle-up");
+            if (away != null) ___playerFarming.simpleSpineAnimator.NorthIdle = away;
+        }
+
         // Interaction_CoopRevive also returns when the payment failed. Only the actual wake is a revive.
         [HarmonyPatch(typeof(CoopManager), nameof(CoopManager.WakeKnockedOutPlayer))]
         private static class WakePatch

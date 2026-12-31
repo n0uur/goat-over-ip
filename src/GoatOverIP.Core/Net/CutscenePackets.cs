@@ -171,6 +171,8 @@ namespace GoatOverIP.Core.Net
         public int Position;
         // The last line waits for a native choice (dialogue wheel or doctrine cards) instead of a button press.
         public bool EndsInChoice;
+        // Whose head the dialogue box shows.
+        public bool GoatLeads;
         public List<CutsceneEntry> Entries = new List<CutsceneEntry>();
         public List<string> Responses = new List<string>();
         public List<CutsceneDoctrine> Doctrines = new List<CutsceneDoctrine>();
@@ -183,6 +185,7 @@ namespace GoatOverIP.Core.Net
             w.WriteInt64(unchecked((long)Key));
             w.WriteInt32(Position);
             w.WriteBool(EndsInChoice);
+            w.WriteBool(GoatLeads);
             w.WriteInt32(Entries.Count);
             foreach (CutsceneEntry entry in Entries) entry.Write(w);
             w.WriteInt32(Responses.Count);
@@ -203,7 +206,8 @@ namespace GoatOverIP.Core.Net
                 Scope = CutsceneScope.Read(r),
                 Key = unchecked((ulong)r.ReadInt64()),
                 Position = r.ReadInt32(),
-                EndsInChoice = r.ReadBool()
+                EndsInChoice = r.ReadBool(),
+                GoatLeads = r.ReadBool()
             };
             int entries = Count(r, MaxEntries);
             if (entries == 0 || script.Position < 0 || script.Position > entries)

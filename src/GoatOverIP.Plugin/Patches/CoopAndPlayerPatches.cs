@@ -18,12 +18,15 @@ namespace GoatOverIP.Plugin.Patches
             return true;
         }
 
+        // In a sequence both machines run, the main player is the one the native co-op would take.
+        private static bool SceneDecides => Plugin.Runtime.NativeSequencePlaying || Plugin.Runtime.CutsceneSync.InSharedCode;
+
         // Keep PlayerFarming.Instance pinned to our LOCAL player (Lamb on Host, Goat on Client).
         [HarmonyPostfix]
         [HarmonyPatch(typeof(PlayerFarming), nameof(PlayerFarming.ResetMainPlayer))]
         private static void ResetMainPlayer_Postfix()
         {
-            if (_placingPlayers || Plugin.Runtime == null || !Plugin.Runtime.Session.IsActive || Plugin.Runtime.NativeSequencePlaying) return;
+            if (_placingPlayers || Plugin.Runtime == null || !Plugin.Runtime.Session.IsActive || SceneDecides) return;
             PlayerFarming local = Plugin.Runtime.RemotePlayers?.LocalPlayer;
             if (local != null)
             {
@@ -66,7 +69,7 @@ namespace GoatOverIP.Plugin.Patches
         [HarmonyPatch(typeof(PlayerFarming), nameof(PlayerFarming.SetMainPlayer), typeof(PlayerFarming))]
         private static bool SetMainPlayer_PlayerFarming_Prefix(PlayerFarming playerFarming)
         {
-            if (Plugin.Runtime == null || !Plugin.Runtime.Session.IsActive || Plugin.Runtime.NativeSequencePlaying) return true;
+            if (Plugin.Runtime == null || !Plugin.Runtime.Session.IsActive || SceneDecides) return true;
             if (Plugin.Runtime.RemotePlayers.IsRemotePlayer(playerFarming))
             {
                 return false;
@@ -78,7 +81,7 @@ namespace GoatOverIP.Plugin.Patches
         [HarmonyPatch(typeof(PlayerFarming), nameof(PlayerFarming.SetMainPlayer), typeof(StateMachine))]
         private static bool SetMainPlayer_State_Prefix(StateMachine state)
         {
-            if (Plugin.Runtime == null || !Plugin.Runtime.Session.IsActive || state == null || Plugin.Runtime.NativeSequencePlaying) return true;
+            if (Plugin.Runtime == null || !Plugin.Runtime.Session.IsActive || state == null || SceneDecides) return true;
             PlayerFarming pf = state.GetComponent<PlayerFarming>();
             if (pf != null && Plugin.Runtime.RemotePlayers.IsRemotePlayer(pf))
             {

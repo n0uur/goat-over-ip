@@ -394,14 +394,15 @@ namespace GoatOverIP.Plugin.Runtime
 
         // ---------------- THE SELLER'S FIRST READING ----------------
 
-        // His introduction plays in both games and ends in a choice. Vanilla has one choice for two players, so the host
-        // makes it and the client watches like at any other table.
+        // His introduction plays in both games and ends in a choice. Vanilla has one choice for two players, and gives it to whoever
+        // spoke to him. The other watches like at any other table.
         [HarmonyPrefix, HarmonyPatch(typeof(Interaction_Tarot), nameof(Interaction_Tarot.FinishedConversation))]
         private static bool FirstReading(Interaction_Tarot __instance)
         {
             SharedChoiceSync sync = Active;
             if (sync == null || !sync.Connected || !sync._runtime.CutsceneSync.PartnerHere || sync.Local == null) return true;
-            if (sync._runtime.Session.IsHost)
+            PlayerFarming speaker = __instance.conversation != null ? __instance.conversation.playerFarming : null;
+            if (speaker != null ? speaker == sync.Local : sync._runtime.Session.IsHost)
             {
                 __instance.playerFarming = sync.Local;
                 sync._runtime.StartCoroutine(sync.GiveDeck(__instance));
@@ -425,14 +426,14 @@ namespace GoatOverIP.Plugin.Runtime
 
         private IEnumerator WatchFirstReading(Interaction_Tarot table)
         {
-            // The host's game marks him as met while this one is still busy.
+            // The other game marks him as met while this one is still busy.
             bool deckFollows = !DataManager.Instance.HasEncounteredTarot;
             for (float end = Time.unscaledTime + FirstReadingSeconds; !IsWatching && Time.unscaledTime < end;) yield return null;
             while (IsWatching) yield return null;
             if (table == null) yield break;
             if (table.tarotcards != null) table.tarotcards.SetActive(false);
             table.simpleBarkAfterCard.enabled = true;
-            // What the host's reading leaves behind for the deck.
+            // What the reading leaves behind for the deck.
             TableCamera(table) = CameraFollowTarget.Instance;
             table.playerFarming = Partner;
             if (deckFollows)
@@ -440,7 +441,7 @@ namespace GoatOverIP.Plugin.Runtime
                 table.introGiveDeck.AutomaticallyInteract = false;
                 table.introGiveDeck.enabled = true;
             }
-            // The host's native reading frees everybody at its end. This game only watched, and is still held by the conversation.
+            // The native reading frees everybody at its end. This game only watched, and is still held by the conversation.
             while (!Idle) yield return null;
             PlayerFarming local = Local;
             if (local != null && local.state.CURRENT_STATE == StateMachine.State.InActive) local.state.CURRENT_STATE = StateMachine.State.Idle;

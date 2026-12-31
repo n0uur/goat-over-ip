@@ -100,6 +100,7 @@ namespace GoatOverIP.Plugin.Runtime
                     _sync._stepping++;
                 }
                 bool more = false;
+                PlayerFarming before = shared ? _sync.TakeLead() : null;
                 try
                 {
                     more = _native.MoveNext();
@@ -107,6 +108,7 @@ namespace GoatOverIP.Plugin.Runtime
                 finally
                 {
                     if (shared) _sync._stepping--;
+                    if (shared) _sync.LeaveLead(before);
                     if (!more) _sync._runs.Remove(this);
                 }
                 return more;
@@ -157,6 +159,9 @@ namespace GoatOverIP.Plugin.Runtime
         private readonly Dictionary<int, double> _started = new Dictionary<int, double>();
         private double _nextTrigger;
         private bool _replaying;
+
+        // Who the current shared sequence is about, on both machines: whoever started it, or the Lamb if nobody did.
+        private bool _goatLeads;
 
         private bool _skipPrompt;
         private double _skipUntil, _skipRequestedAt;
@@ -248,6 +253,7 @@ namespace GoatOverIP.Plugin.Runtime
         {
             BeginShared();
             _stepping++;
+            PlayerFarming before = TakeLead();
             try
             {
                 callback();
@@ -255,7 +261,34 @@ namespace GoatOverIP.Plugin.Runtime
             finally
             {
                 _stepping--;
+                LeaveLead(before);
             }
+        }
+
+        // ---------------- WHO LEADS ----------------
+
+        // Native co-op has one main player at a time: the one who pressed the button, otherwise the Lamb. Outside of shared
+        // sequences each machine takes its own player for that.
+        internal bool InSharedCode => PartnerHere && (_stepping > 0 || _replaying || _speaking);
+
+        private void SetLead(PlayerFarming actor)
+        {
+            if (actor != null) _goatLeads = !actor.isLamb;
+        }
+
+        private PlayerFarming TakeLead()
+        {
+            PlayerFarming before = PlayerFarming.Instance;
+            // Once a scene is on screen the native code hands the lead on by itself.
+            if (_runtime.NativeSequencePlaying) return before;
+            PlayerFarming lead = FindPlayer(!_goatLeads);
+            if (lead != null) PlayerFarming.Instance = lead;
+            return before;
+        }
+
+        private void LeaveLead(PlayerFarming before)
+        {
+            if (before != null && !_runtime.NativeSequencePlaying) PlayerFarming.Instance = before;
         }
 
         private void TrackShared()
@@ -265,7 +298,12 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 _checkControl = true;
                 if (_runs.Count > 0 || IsPlaying) _sharedUntil = Now + SharedLinger;
-                else if (Now >= _sharedUntil) _shared = false;
+                else if (Now >= _sharedUntil)
+                {
+                    _shared = _goatLeads = false;
+                    // Whatever both copies of the scene handed out, only this one counted.
+                    if (Host) _runtime.WorldSync.HostBroadcastInventorySnapshot();
+                }
             }
             else if (IsPlaying) _checkControl = true;
             HoldEffects();
@@ -308,6 +346,7 @@ namespace GoatOverIP.Plugin.Runtime
             _script = null;
             _triggers.Clear();
             _started.Clear();
+            _goatLeads = false;
             _skipPrompt = false;
             _skipUntil = _skipRequestedAt = 0;
         }
@@ -438,6 +477,7 @@ namespace GoatOverIP.Plugin.Runtime
         internal void OnConversationSpoken(Interaction_SimpleConversation source, StateMachine actor)
         {
             if (_stepping > 0 || !CutscenePolicy.IsShared(source.GetType().Name, AtHome)) return;
+            if (actor != null) SetLead(actor.GetComponent<PlayerFarming>());
             if (PartnerHere) BeginShared();
             if (!_replaying) SendTrigger(source, actor != null ? actor.GetComponent<PlayerFarming>() : null);
         }
@@ -447,6 +487,7 @@ namespace GoatOverIP.Plugin.Runtime
         {
             if (!PartnerHere || AtHome || AlreadyStarted(source, Now)) return;
             _started[source.GetInstanceID()] = Now;
+            if (actor != null) SetLead(actor.GetComponent<PlayerFarming>());
             BeginShared();
             if (!_replaying) SendTrigger(source, actor != null ? actor.GetComponent<PlayerFarming>() : null);
         }
@@ -456,6 +497,7 @@ namespace GoatOverIP.Plugin.Runtime
 
         internal void OnRitualStarted(MonoBehaviour ritual, Collider2D trigger)
         {
+            SetLead(trigger.GetComponentInParent<PlayerFarming>());
             if (PartnerHere) BeginShared();
             if (!_replaying) SendTrigger(ritual, trigger.GetComponentInParent<PlayerFarming>());
         }
@@ -502,6 +544,7 @@ namespace GoatOverIP.Plugin.Runtime
             }
             if (_started.ContainsKey(source.GetInstanceID())) return false;
             _started[source.GetInstanceID()] = Now;
+            SetLead(state.GetComponent<PlayerFarming>());
             BeginShared();
             if (Host) SendTrigger(source, state.GetComponent<PlayerFarming>());
             return true;
@@ -594,6 +637,7 @@ namespace GoatOverIP.Plugin.Runtime
             if (actor == null) return;
             _log.Info($"[CUTSCENE] Running partner's {trigger.Component} '{trigger.Target.Path}' here.");
             _replaying = true;
+            PlayerFarming before = PlayerFarming.Instance;
             try
             {
                 if (Array.IndexOf(SharedInteractions, target.GetType()) >= 0)
@@ -647,6 +691,7 @@ namespace GoatOverIP.Plugin.Runtime
             finally
             {
                 _replaying = false;
+                LeaveLead(before);
             }
         }
 
@@ -655,12 +700,20 @@ namespace GoatOverIP.Plugin.Runtime
         internal void OnDialoguePlayed(ConversationObject conversation)
         {
             if (_applyingMirror) return;
+            if (Connected && PlayerFarming.Instance != null) ShowHead(goat: !PlayerFarming.Instance.isLamb);
             CloseDialogue();
             _conversation = conversation;
             _conversationOwner = CallerName();
             // Vanilla tolerates empty dialogue (Villager plays one after its last warning).
             _conversationShared = conversation?.Entries != null && CutscenePolicy.IsShared(_conversationOwner, AtHome);
             if (_conversationShared && PartnerHere) ShareDialogue();
+        }
+
+        // Native draws the player whose buttons count. Online both may press, and each machine has only its own player for that.
+        private static void ShowHead(bool goat)
+        {
+            CoopIndicatorIcon head = MMConversation.mmConversation != null ? MMConversation.mmConversation.CoopIndicator : null;
+            if (head != null) head.SetIcon(goat ? CoopIndicatorIcon.CoopIcon.Goat : CoopIndicatorIcon.CoopIcon.Lamb);
         }
 
         private void ShareDialogue()
@@ -679,7 +732,7 @@ namespace GoatOverIP.Plugin.Runtime
             if (_script != null && _script.Key == script.Key) _script = null;
             Send(CutsceneMessage.Script, script.Write, 1024);
             if (Host) Publish(_arbiter.Open(ProtocolConstants.HostPlayerId, script, Now));
-            _log.Info($"[CUTSCENE] Dialogue {script.Key:X16} from {_conversationOwner}, {script.Entries.Count} lines.");
+            _log.Info($"[CUTSCENE] Dialogue {script.Key:X16} from {_conversationOwner}, {script.Entries.Count} lines, {(PlayerFarming.Instance?.isLamb == false ? "Goat" : "Lamb")} leads.");
         }
 
         internal static string KnownTerm(string term) =>
@@ -692,7 +745,8 @@ namespace GoatOverIP.Plugin.Runtime
                 Scope = CurrentScope(),
                 Key = key,
                 Position = Mathf.Clamp(MMConversation.Position, 0, _conversation.Entries.Count),
-                EndsInChoice = _conversation.Responses?.Count > 0 || _conversation.DoctrineResponses?.Count > 0
+                EndsInChoice = _conversation.Responses?.Count > 0 || _conversation.DoctrineResponses?.Count > 0,
+                GoatLeads = PlayerFarming.Instance != null && !PlayerFarming.Instance.isLamb
             };
             foreach (ConversationEntry entry in _conversation.Entries)
             {
@@ -1086,6 +1140,10 @@ namespace GoatOverIP.Plugin.Runtime
             if (string.IsNullOrEmpty(_view.Animation) || local.Spine.AnimationState == null) return;
             TrackEntry current = local.Spine.AnimationState.GetCurrent(0);
             if (current?.Animation?.Name == _view.Animation || local.Spine.Skeleton.Data.FindAnimation(_view.Animation) == null) return;
+            // Whoever is inactive is put back into standing around by the native animator every few frames.
+            bool stands = _view.Animation.StartsWith("idle", StringComparison.Ordinal);
+            StateMachine.State pose = stands ? StateMachine.State.InActive : StateMachine.State.CustomAnimation;
+            if (local.state.CURRENT_STATE != pose) local.state.CURRENT_STATE = pose;
             local.Spine.AnimationState.SetAnimation(0, _view.Animation, _view.PoseLoop);
         }
 
@@ -1192,6 +1250,7 @@ namespace GoatOverIP.Plugin.Runtime
             try
             {
                 MMConversation.Play(_conversation, CallOnConversationEnd: false, SetPlayerIdleOnComplete: false);
+                ShowHead(script.GoatLeads);
             }
             finally
             {

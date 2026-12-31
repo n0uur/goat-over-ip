@@ -366,6 +366,9 @@ namespace GoatOverIP.Plugin.Runtime
                 if (RemotePlayer.state.CURRENT_STATE != targetState)
                 {
                     RemotePlayer.state.CURRENT_STATE = targetState;
+                    // The native animator answers that with an animation of its own. A step between two updates begins and ends with the
+                    // same one over there, so it has to be put back here. One that plays only once must not begin again.
+                    if (state.SpineLoop) _lastAppliedAnim = string.Empty;
                 }
             }
 
@@ -378,7 +381,13 @@ namespace GoatOverIP.Plugin.Runtime
                     RemotePlayer.Spine.skeleton.ScaleX = state.SpineScaleX;
                 }
 
-                if (!string.IsNullOrEmpty(state.SpineAnim) && state.SpineAnim != _lastAppliedAnim)
+                // Falling and being revived are played by the game itself on both machines. What the partner still did a moment
+                // earlier must not cut in.
+                bool scripted = RemotePlayer.state != null && RemotePlayer.state.LockStateChanges &&
+                    RemotePlayer.state.CURRENT_STATE == StateMachine.State.CustomAnimation;
+                // The partner may finish a moment later than here, which is no reason to begin the same animation again.
+                if (scripted) _lastAppliedAnim = RemotePlayer.Spine.AnimationState?.GetCurrent(0)?.Animation?.Name ?? string.Empty;
+                else if (!string.IsNullOrEmpty(state.SpineAnim) && state.SpineAnim != _lastAppliedAnim)
                 {
                     try
                     {

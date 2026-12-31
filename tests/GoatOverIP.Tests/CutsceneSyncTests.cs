@@ -187,6 +187,7 @@ namespace GoatOverIP.Tests
         {
             CutsceneScript script = Dialogue(2, responses: 1, key: 0xFEDCBA9876543210);
             script.Scope = new CutsceneScope(7, 2, -1);
+            script.GoatLeads = true;
             CutsceneEntry entry = script.Entries[1];
             entry.Speaker = new CutsceneObjectRef { Kind = CutsceneActor.Scene, Path = "Room/NPC", X = 1.5f };
             entry.FollowerId = 666;
@@ -202,6 +203,7 @@ namespace GoatOverIP.Tests
             Assert.Equal(script.Key, copy.Key);
             Assert.Equal(script.Scope, copy.Scope);
             Assert.True(copy.EndsInChoice);
+            Assert.True(copy.GoatLeads);
             Assert.Equal("Room/NPC", copy.Entries[1].Speaker.Path);
             Assert.Equal(666, copy.Entries[1].FollowerId);
             Assert.Equal(new List<string> { "Answer/0" }, copy.Responses);
@@ -213,6 +215,7 @@ namespace GoatOverIP.Tests
             script.Scope.Write(hostile);
             hostile.WriteInt64(1);
             hostile.WriteInt32(0);
+            hostile.WriteBool(false);
             hostile.WriteBool(false);
             hostile.WriteInt32(int.MaxValue);
             Assert.Throws<InvalidDataException>(() => CutsceneScript.Read(new NetReader(hostile.ToArray())));
