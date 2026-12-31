@@ -1,5 +1,7 @@
 using GoatOverIP.Plugin.Runtime;
 using HarmonyLib;
+using Lamb.UI.Rituals;
+using UnityEngine;
 
 namespace GoatOverIP.Plugin.Patches
 {
@@ -56,6 +58,23 @@ namespace GoatOverIP.Plugin.Patches
             if (!Woolhaven.IsAside) return true;
             Plugin.Runtime.ShowToast("Woolhaven stays closed while one of you doesn't own it.");
             return false;
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(StructuresData), nameof(StructuresData.GetUnlocked))]
+        private static void DecorationUnlocked_Postfix(StructureBrain.TYPES Types, ref bool __result)
+        {
+            if (__result && Woolhaven.Withholds(Types)) __result = false;
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(UIRitualsMenuController), nameof(UIRitualsMenuController.Show), typeof(UpgradeSystem.Type), typeof(bool), typeof(bool))]
+        private static void RitualsMenu_Postfix(RectTransform ____dlcRitualsContent, RectTransform ____dlcRitualsDivider, GameObject ____dlcRitualsTitle)
+        {
+            if (!Woolhaven.ShowsRituals(Plugin.Runtime.SplitLocationSync.IsWatchingAltar) || !UpgradeSystem.UnlockedUpgrades.Exists(Ritual.MAJOR_DLC_RITUALS.Contains)) return;
+            ____dlcRitualsContent.gameObject.SetActive(true);
+            ____dlcRitualsDivider.gameObject.SetActive(true);
+            ____dlcRitualsTitle.SetActive(true);
         }
 
         // Allow launching a 2nd local instance cleanly with --mp-no-steam without SteamAPI restart/conflicts.

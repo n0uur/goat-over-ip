@@ -681,6 +681,7 @@ namespace GoatOverIP.Plugin.Runtime
                 case CeremonyKind.Sermon:
                     return true; // Vanilla checks and explains this itself.
                 case CeremonyKind.Ritual:
+                    if (Woolhaven.IsAside && Ritual.MAJOR_DLC_RITUALS.Contains(ritual)) return false;
                     break;
                 case CeremonyKind.Doctrine:
                     ritual = UpgradeSystem.PrimaryRitual1;
