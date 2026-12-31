@@ -859,7 +859,7 @@ namespace GoatOverIP.Plugin.Runtime
                 Session.Phase = ConnectionPhase.Handshaking;
                 Session.StatusMessage = "Connecting...";
                 _log.Info($"Connected to Host (peerId={peerId}); sending HandshakeRequest.");
-                byte[] req = PacketBuilder.BuildHandshakeRequest(Plugin.PluginVersion, Session.LocalPlayerName);
+                byte[] req = PacketBuilder.BuildHandshakeRequest(Plugin.PluginVersion, Session.LocalPlayerName, GameManager.AuthenticateMajorDLC());
                 SendToPeer(peerId, req, DeliveryMode.ReliableOrdered);
             }
         }
@@ -1069,6 +1069,9 @@ namespace GoatOverIP.Plugin.Runtime
 
         // ---------------- HANDSHAKE & SNAPSHOT ----------------
 
+        // The game switches it on by itself, a moment after an owner's cult has loaded.
+        private static bool UsesWoolhaven => DataManager.Instance.MAJOR_DLC || GameManager.AuthenticateMajorDLC();
+
         private void HostHandleHandshakeRequest(int peerId, NetReader r)
         {
             if (!Session.IsHost) return;
@@ -1086,6 +1089,17 @@ namespace GoatOverIP.Plugin.Runtime
             if (!IsInPlayableWorld())
             {
                 SendToPeer(peerId, PacketBuilder.BuildHandshakeReject("the host has not loaded a save yet."), DeliveryMode.ReliableOrdered);
+                return;
+            }
+
+            // Before anything of the cult is sent. The game of somebody without the DLC would switch it off in what it receives.
+            bool ownsWoolhaven = r.ReadBool();
+            if (!ownsWoolhaven && UsesWoolhaven)
+            {
+                string who = string.IsNullOrEmpty(playerName) ? "Your friend" : playerName;
+                _log.Info($"Refused '{who}' (peer={peerId}): this cult uses Woolhaven, which they do not own.");
+                ShowToast($"{who} can't join: your cult uses the Woolhaven DLC, and they don't own it.", 8f);
+                SendToPeer(peerId, PacketBuilder.BuildHandshakeReject("this cult uses the Woolhaven DLC, which you don't own."), DeliveryMode.ReliableOrdered);
                 return;
             }
 

@@ -130,12 +130,13 @@ namespace GoatOverIP.Core.Net
 
     public static class PacketBuilder
     {
-        public static byte[] BuildHandshakeRequest(string modVersion, string playerName)
+        public static byte[] BuildHandshakeRequest(string modVersion, string playerName, bool ownsWoolhaven)
         {
             NetWriter w = new NetWriter(PacketType.HandshakeRequest, 64);
             w.WriteInt32(ProtocolConstants.ProtocolVersion);
             w.WriteString(modVersion ?? "0.2.1");
             w.WriteString(playerName ?? "Goat");
+            w.WriteBool(ownsWoolhaven);
             return w.ToArray();
         }
 

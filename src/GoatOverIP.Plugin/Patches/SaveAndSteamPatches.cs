@@ -30,6 +30,22 @@ namespace GoatOverIP.Plugin.Patches
             return SaveAllowed();
         }
 
+        // Whether a cult uses Woolhaven is up to the host, who owns it or not. A guest's game would decide that anew for the shared cult.
+        private static bool DecidesDlc => Plugin.Runtime?.Session?.IsClient != true && Plugin.Runtime?.SaveSync?.IsTemporaryCult != true;
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(DataManager), nameof(DataManager.ActivateMajorDLC))]
+        private static bool ActivateMajorDLC_Prefix(ref bool __result)
+        {
+            if (DecidesDlc || Plugin.Runtime.Session.IsHost) return true;
+            __result = false;
+            return false;
+        }
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(DataManager), nameof(DataManager.DeactivateWoolhavenDLC))]
+        private static bool DeactivateWoolhavenDLC_Prefix() => DecidesDlc || Plugin.Runtime.Session.IsHost;
+
         // Allow launching a 2nd local instance cleanly with --mp-no-steam without SteamAPI restart/conflicts.
         [HarmonyPrefix]
         [HarmonyPatch(typeof(SteamManager), "Awake")]

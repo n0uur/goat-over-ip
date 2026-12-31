@@ -208,7 +208,7 @@ namespace GoatOverIP.Tests
             Assert.True(hostConnected, "Host did not receive client connection");
             Assert.True(clientConnected, "Client did not connect to host");
 
-            byte[] req = PacketBuilder.BuildHandshakeRequest("0.2.0", "Goat");
+            byte[] req = PacketBuilder.BuildHandshakeRequest("0.2.0", "Goat", ownsWoolhaven: true);
             client.Broadcast(req, req.Length, DeliveryMode.ReliableOrdered);
 
             byte[] toast = PacketBuilder.BuildToast("Welcome to the Cult!");
@@ -230,6 +230,7 @@ namespace GoatOverIP.Tests
             Assert.Equal(ProtocolConstants.ProtocolVersion, hr.ReadInt32());
             Assert.Equal("0.2.0", hr.ReadString());
             Assert.Equal("Goat", hr.ReadString());
+            Assert.True(hr.ReadBool());
 
             NetReader cr = new NetReader(clientReceived[0]);
             Assert.Equal(PacketType.ToastMessage, cr.ReadPacketType());

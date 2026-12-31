@@ -8,6 +8,7 @@ Play **Cult of the Lamb** online with a friend — no split screen, no Steam Rem
 > Goat over IP is in **early alpha (`0.2.1-alpha`)**. Things can break, desync, or behave weirdly — especially in areas that haven't been live-tested yet (see [What's Been Tested](#whats-been-tested)).
 > - **Back up your save** before hosting a cult you care about.
 > - **Both players must use the exact same version** of the mod.
+> - **If the host's cult uses the Woolhaven DLC, the guest has to own it too.** Joining is refused otherwise, before anything is loaded.
 > - Built for **Cult of the Lamb** (Base Game + Woolhaven DLC, Steam/PC) with **BepInEx 5**.
 
 ---
