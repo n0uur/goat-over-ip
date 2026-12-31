@@ -197,6 +197,8 @@ namespace GoatOverIP.Plugin.Runtime
         internal static bool AtHome => PlayerFarming.Location == FollowerLocation.Base || PlayerFarming.Location == FollowerLocation.Church;
         private static bool InStage => CameraFollowTarget.Instance != null && CameraFollowTarget.Instance.IN_CONVERSATION;
         private static bool PersonalUiOpen => UIMenuBase.ActiveMenus.Count > 0 || PlacementObject.Instance != null;
+        // The partner's altar menu may get here before the scene around it does. It is not this player's own business.
+        private bool BusyWithOwnUi => PersonalUiOpen && !_runtime.SplitLocationSync.IsWatchingAltar;
 
         public CutsceneSyncService(MultiplayerRuntime runtime, Action<byte[], DeliveryMode> send, FileLogger log)
         {
@@ -1092,9 +1094,9 @@ namespace GoatOverIP.Plugin.Runtime
                 if (Now - _offerAt > 1.5 && _unwatched != _offerId)
                 {
                     _unwatched = _offerId;
-                    _log.Info($"[CUTSCENE] Not watching the partner's sequence {_offerId}: here={here} busy={InStage}/{PersonalUiOpen} talking={_conversation != null}:{_conversationOwner} local={_runtime.RemotePlayers.LocalPlayer != null}.");
+                    _log.Info($"[CUTSCENE] Not watching the partner's sequence {_offerId}: here={here} busy={InStage}/{BusyWithOwnUi} talking={_conversation != null}:{_conversationOwner} local={_runtime.RemotePlayers.LocalPlayer != null}.");
                 }
-                if (here && (Now - _offerAt >= NativeStageGrace || _runtime.CombatSync.BothFell) && !InStage && !PersonalUiOpen &&
+                if (here && (Now - _offerAt >= NativeStageGrace || _runtime.CombatSync.BothFell) && !InStage && !BusyWithOwnUi &&
                     _conversation == null && _runtime.RemotePlayers.LocalPlayer != null) BeginMirror();
                 return;
             }
