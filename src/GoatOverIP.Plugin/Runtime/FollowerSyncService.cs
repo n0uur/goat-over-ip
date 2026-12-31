@@ -361,6 +361,26 @@ namespace GoatOverIP.Plugin.Runtime
         // ---------------- LIFECYCLE ----------------
 
         // Every frame while both players are in game.
+        // Recruits this player has been told about. Null until the ones who were there before are known.
+        private HashSet<int> _announced;
+
+        /// <summary>Native code told this player, about one recruit or about everybody who waits now.</summary>
+        internal void RecruitAnnounced(FollowerInfo recruit)
+        {
+            if (_announced == null) return;
+            if (recruit != null) _announced.Add(recruit.ID);
+            else foreach (FollowerInfo info in DataManager.Instance.Followers_Recruit) if (info != null) _announced.Add(info.ID);
+        }
+
+        private void AnnounceRecruits()
+        {
+            if (!Connected) return;
+            bool first = _announced == null;
+            if (first) _announced = new HashSet<int>();
+            foreach (FollowerInfo info in DataManager.Instance.Followers_Recruit)
+                if (info != null && _announced.Add(info.ID) && !first) NotificationCentreScreen.Play(NotificationCentre.NotificationType.NewRecruit);
+        }
+
         public void Tick()
         {
             if (DataManager.Instance == null) return;
@@ -371,6 +391,7 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 _nextNewcomers = now + NewcomerInterval;
                 TickNewcomers();
+                AnnounceRecruits();
             }
             if (_talks.Count > 0 && now - _busySince > AbandonedAfter)
             {
@@ -495,6 +516,7 @@ namespace GoatOverIP.Plugin.Runtime
         public void Reset()
         {
             if (Host) ReleaseClient();
+            _announced = null;
             ForgetScene();
             _book.Clear();
             _untouched.Clear();

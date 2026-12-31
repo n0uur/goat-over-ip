@@ -174,8 +174,19 @@ namespace GoatOverIP.Plugin.Patches
         private static bool CreateNewRecruit_Prefix(FollowerInfo f, NotificationCentre.NotificationType Notification)
         {
             if (Sync?.SuppressClientWorldEffects != true) return true;
+            Plugin.Runtime.FollowerSync.RecruitAnnounced(f);
             NotificationCentreScreen.Play(Notification);
             return false;
+        }
+
+        // Native has announced this one here. The partner's game announces it when the recruit gets there.
+        [HarmonyPatch]
+        private static class LocalRecruitPatch
+        {
+            private static IEnumerable<MethodBase> TargetMethods() =>
+                AccessTools.GetDeclaredMethods(typeof(FollowerManager)).FindAll(method => method.Name == nameof(FollowerManager.CreateNewRecruit));
+
+            private static void Postfix() => Plugin.Runtime?.FollowerSync?.RecruitAnnounced(null);
         }
 
         // ---------------- DIALOGUE ----------------
