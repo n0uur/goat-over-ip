@@ -102,6 +102,7 @@ namespace GoatOverIP.Plugin.Runtime
         private void ClearRunState()
         {
             if (_runOver && !_session.IsHost && HUD_Manager.Instance != null) HUD_Manager.Instance.ShowBW(0.5f, 1f, 0f);
+            if (_greyLamb != null) ShowGreyLamb(false);
             _arbiter.Clear();
             _runOver = _runOverPlayed = false;
         }
@@ -837,8 +838,10 @@ namespace GoatOverIP.Plugin.Runtime
         {
             if (IsApplyingKnockoutFromNet || !Connected || pf != Local) return;
             _localDownAt = Time.unscaledTime;
+            // However this fall came about, the partner may help. If the partner is down too, AfterPlayerDeath decides.
+            if (_session.IsHost && !_arbiter.IsDown(PartnerId)) _arbiter.Fall(_session.LocalPlayerId, canReviveSelf: false);
             _sendToHostOrBroadcast(CombatPacketBuilder.BuildPlayerKnockout(_session.LocalPlayerId, knockedOut: true), DeliveryMode.ReliableOrdered);
-            _showToast?.Invoke("You are knocked out! Partner can revive you.");
+            _showToast?.Invoke("Your partner can revive you.");
         }
 
         public void HandlePlayerKnockoutEvent(NetReader r)
@@ -854,7 +857,7 @@ namespace GoatOverIP.Plugin.Runtime
             else if (knockedOut)
             {
                 string name = _session.TryGetRemoteById(playerId, out RemotePlayerInfo info) ? info.Name : "Partner";
-                _showToast?.Invoke($"{name} is knocked out! Revive them or clear the room!");
+                _showToast?.Invoke($"{name} is down. Revive them or clear the room.");
             }
         }
 
@@ -931,7 +934,6 @@ namespace GoatOverIP.Plugin.Runtime
             PlayerFarming reviver = reviverId == targetId ? null : reviverId == _session.LocalPlayerId ? Local : Partner;
             if (target == null || !target.IsKnockedOut || _runOver) return;
             Wake(target, reviver, wakeUpHealth);
-            if (reviver != null) _showToast?.Invoke(targetId == _session.LocalPlayerId ? "Your partner revived you!" : "Partner revived!");
         }
 
         private void Wake(PlayerFarming target, PlayerFarming reviver, float health)
@@ -948,6 +950,20 @@ namespace GoatOverIP.Plugin.Runtime
         }
 
         // ---------------- BOTH DOWN ----------------
+
+        internal bool BothFell => _runOver;
+
+        // The Lamb stands out from the grey picture, as on the host's screen.
+        private PlayerFarming _greyLamb;
+
+        private void ShowGreyLamb(bool grey)
+        {
+            PlayerFarming lamb = grey ? Partner : _greyLamb;
+            _greyLamb = grey ? lamb : null;
+            if (lamb == null || lamb.Spine == null) return;
+            lamb.Spine.CustomMaterialOverride.Clear();
+            if (grey) lamb.Spine.CustomMaterialOverride.Add(lamb.originalMaterial, lamb.BW_Material);
+        }
 
         // The host plays vanilla's end: The Deal, the sacrifice room or the death screen, which StorySyncService shares.
         private void BeginRunOver()
@@ -970,7 +986,7 @@ namespace GoatOverIP.Plugin.Runtime
                 finally { IsApplyingKnockoutFromNet = false; }
             }
             HUD_Manager.Instance.ShowBW(1f, 0f, 1f);
-            _showToast?.Invoke("You have both fallen.");
+            ShowGreyLamb(true);
         }
 
         private void TickRunOver()
@@ -1021,6 +1037,7 @@ namespace GoatOverIP.Plugin.Runtime
             PlayerFarming local = Local;
             if (!_runOver || local == null) return;
             HUD_Manager.Instance.ShowBW(0.5f, 1f, 0f);
+            ShowGreyLamb(false);
             if (local.IsKnockedOut) Wake(local, null, hp);
             _runOver = false;
             // Vanilla gives both players the hearts of the sacrifice.

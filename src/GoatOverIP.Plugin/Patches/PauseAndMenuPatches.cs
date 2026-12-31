@@ -15,6 +15,7 @@ namespace GoatOverIP.Plugin.Patches
         {
             if (Plugin.Runtime != null && !Plugin.Runtime.IsWorldFreezeAllowed && Time.timeScale == 0f)
             {
+                Runtime.MenuClock.OnRestarted();
                 Time.timeScale = 1f;
             }
         }

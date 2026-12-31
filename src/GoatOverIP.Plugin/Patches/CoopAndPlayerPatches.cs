@@ -40,7 +40,9 @@ namespace GoatOverIP.Plugin.Patches
         private static void PlacePlayer_Prefix(MMBiomeGeneration.BiomeGenerator __instance, out bool __state)
         {
             __state = Plugin.Runtime != null && Plugin.Runtime.Session.IsActive && Plugin.Runtime.CrusadeSync.BeforeArrival(__instance);
-            if (Plugin.Runtime == null || !Plugin.Runtime.Session.IsActive || PlayerFarming.players.Count == 0) return;
+            if (Plugin.Runtime == null || !Plugin.Runtime.Session.IsActive) return;
+            if (__instance.FirstArrival && __instance.DoFirstArrivalRoutine) CameraPatches.BeginWalkIn();
+            if (PlayerFarming.players.Count == 0) return;
             _placingPlayers = true;
             // A walk begun in the previous room would go on in this one, from the new place along the old path.
             foreach (PlayerFarming player in PlayerFarming.players)
@@ -103,6 +105,14 @@ namespace GoatOverIP.Plugin.Patches
 
             return true;
         }
+
+        // The partner aims and casts on their own machine. Here the timer of the cast never runs, so the native code would end it
+        // in every frame, and every state packet would begin it again.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(PlayerSpells), "Update")]
+        private static bool PlayerSpells_Update_Prefix(PlayerSpells __instance) =>
+            Plugin.Runtime == null || !Plugin.Runtime.Session.IsActive || __instance.playerFarming == null ||
+            !Plugin.Runtime.RemotePlayers.IsRemotePlayer(__instance.playerFarming);
 
         // Stop remote player's Interactor from popping prompts or reading input.
         [HarmonyPrefix]

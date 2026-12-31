@@ -648,7 +648,8 @@ namespace GoatOverIP.Plugin.Runtime
                 _closeResults = false;
                 return;
             }
-            if (Now - _resultsAt < NativeGrace || MMTransition.IsPlaying) return;
+            // This machine may be about to open the same screen by itself. Not when both have fallen: only the host plays that death.
+            if ((_resultsOffer != (int)Results.Killed && Now - _resultsAt < NativeGrace) || MMTransition.IsPlaying) return;
             MonoSingleton<UIManager>.Instance.ShowDeathScreenOverlay((Results)_resultsOffer, _resultsLevels);
         }
 

@@ -144,7 +144,7 @@ namespace GoatOverIP.Plugin.Runtime
 
         // The partner's sequence.
         private bool _offered, _mirroring, _applyingMirror, _hasView;
-        private uint _offerId;
+        private uint _offerId, _unwatched;
         private CutsceneScope _offerScope;
         private bool _offerLetterbox;
         private double _offerAt, _viewAt, _scriptAt;
@@ -884,13 +884,16 @@ namespace GoatOverIP.Plugin.Runtime
                 DropMirror();
             }
             string owner = CallerName();
-            _stageEligible = CutscenePolicy.IsShared(owner, AtHome) || (_ownStage && _stageEligible);
+            _stageEligible = CutscenePolicy.IsShared(owner, AtHome) || (_ownStage && _stageEligible) || (owner == nameof(PlayerController) && IsLastDeath);
             _stageLetterbox = letterbox;
             _freeSince = Now;
             if (!_stageEligible || _ownStage || !PartnerHere) return;
             _log.Info($"[CUTSCENE] Sequence from {owner}.");
             BeginOwnStage();
         }
+
+        // What a player does alone stays private, but when the last one falls it is over for both. Only the host plays that.
+        private bool IsLastDeath => Host && _runtime.RemotePlayers.LocalPlayer?.state?.CURRENT_STATE == StateMachine.State.GameOver;
 
         internal void OnStageEnd()
         {
@@ -1032,7 +1035,12 @@ namespace GoatOverIP.Plugin.Runtime
             if (!_mirroring)
             {
                 // Usually the same trigger starts the sequence here too, a moment later.
-                if (here && Now - _offerAt >= NativeStageGrace && !InStage && !PersonalUiOpen &&
+                if (Now - _offerAt > 1.5 && _unwatched != _offerId)
+                {
+                    _unwatched = _offerId;
+                    _log.Info($"[CUTSCENE] Not watching the partner's sequence {_offerId}: here={here} busy={InStage}/{PersonalUiOpen} talking={_conversation != null}:{_conversationOwner} local={_runtime.RemotePlayers.LocalPlayer != null}.");
+                }
+                if (here && (Now - _offerAt >= NativeStageGrace || _runtime.CombatSync.BothFell) && !InStage && !PersonalUiOpen &&
                     _conversation == null && _runtime.RemotePlayers.LocalPlayer != null) BeginMirror();
                 return;
             }

@@ -411,6 +411,7 @@ namespace GoatOverIP.Plugin.Runtime
 
         private void ResetSharedGameplay()
         {
+            MenuClock.Clear();
             InteractionSync.Reset();
             CutsceneSync.Reset();
             DoorSync.Reset();
@@ -654,6 +655,7 @@ namespace GoatOverIP.Plugin.Runtime
                 // Never allow a single player's local menu/pause to stall Time.timeScale when partner is active!
                 if (!IsWorldFreezeAllowed && Time.timeScale == 0f)
                 {
+                    MenuClock.OnRestarted();
                     Time.timeScale = 1f;
                 }
                 else if (Session.WorldFrozenByPause && !MMTransition.IsPlaying && Time.timeScale != 0f)
@@ -661,6 +663,8 @@ namespace GoatOverIP.Plugin.Runtime
                     Time.timeScale = 0f;
                 }
             }
+            SharedSlowMotion.LateTick(this);
+            Patches.CameraPatches.LateTick(this);
         }
 
         private void HandleAutoStart()
