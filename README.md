@@ -19,7 +19,7 @@ Play **Cult of the Lamb** online with a friend — no split screen, no Steam Rem
 - **Crusade together** — Ready up at any dungeon gate to head in with matching rooms, props, and loot. Pick your own weapons and curses, fight side by side, revive each other if knocked out, and move between rooms together (or trigger a 3-second pull countdown).
 - **Decide together** — When one of you opens a choice of two tarot cards, both of you see it. The one who opened it chooses, and the other can press left or right to ask for a card. Weapons, curses and relics one of you looks at also show up on the other screen, without stopping anyone.
 - **Split up across locations** — Visit the Temple or overworld hubs (Pilgrim's Passage, Lonely Shack, Spore Grotto, etc.) on your own, use **Warp to Partner** outside combat, or send a quick **Join Temple** prompt when starting a Sermon or Ritual.
-- **Drop in mid-crusade & quick Resync** — If your friend joins late or gets disconnected during a run, they can jump straight into your active dungeon room with the map already uncovered. If anything ever looks out of sync, hit **Resync** in the `F8` menu without reloading the whole game.
+- **Drop in mid-crusade & quick Resync** — If your friend joins late or gets disconnected during a run, they can jump straight into your active dungeon room with the map already uncovered. If anything ever looks out of sync, hit **Resync** on the pause menu's **Online Co-Op** page without reloading the whole game.
 - **Easy Steam Friends invites (or Direct IP)** — Invite a friend through the Steam overlay with zero port forwarding, or connect over LAN / Tailscale / Direct IP.
 
 ---
@@ -39,26 +39,27 @@ Both players need **BepInEx 5.4.23.6 (x64)** and the `GoatOverIP` plugin folder 
 1. Extract `GoatOverIP-v0.2.1-alpha-macOS.zip` right next to `Cult Of The Lamb.app`.
 2. In Steam, open the game's **Properties → Launch Options** and enter the full path to the script in quotes, followed by `%command%`:
    `"/Users/YOU/Library/Application Support/Steam/steamapps/common/Cult of the Lamb/run_bepinex.sh" %command%`
-3. Launch the game. On most Mac keyboards the menu key is **`fn` + `F8`**.
+3. Launch the game. The main menu should show **Play Online**.
 
 On Apple Silicon, the automated two-player trial has run over local UDP through a whole crusade: the first boss, its reward and the way home. Steam lobbies, Mac-with-Windows play and Intel Macs have not been tested.
 
 ### 2. Connect via Steam Friends *(recommended — no port forwarding)*
-1. **Host:** Launch Cult of the Lamb through Steam, load your save into your cult (or a hub), press **`F8`**, stay on the **`Steam Friends/P2P`** tab, and click **`Host Steam Lobby (Friends)`**.
-2. Click **`Invite Friend`** to invite them through Steam, or **`Copy Lobby Code`** and send them the code.
-3. **Friend:** Launch Cult of the Lamb through Steam, then either **accept the Steam invite** (joins automatically) or press **`F8`**, paste the **Lobby Code**, and click **`Join`**.
+1. **Host:** Launch Cult of the Lamb through Steam, load your save, open the pause menu, and choose **Online Co-Op → Host with Steam**.
+2. Choose **Invite a Friend** to invite them through Steam, or **Copy Lobby Code** and send them the code.
+3. **Friend:** Launch Cult of the Lamb through Steam, then either **accept the Steam invite** (joins automatically) or copy the code and choose **Play Online → Join Copied Code** in the main menu.
    - Stay on the title screen while the host's cult loads — you'll spawn in as the Goat automatically.
 
 ### 3. Or connect via Direct IP / LAN / Tailscale
-1. **Host:** Load your save → press **`F8`** → switch to **`Direct IP / LAN`** → click **`Host UDP`** (default port `7777` UDP).
-2. **Friend:** Press **`F8`** → **`Direct IP / LAN`** → enter the host's LAN or Tailscale IP and port `7777` → click **`Join UDP`**.
+1. **Host:** Load your save → pause menu → **Online Co-Op → Host by IP** (port `7777` UDP).
+2. **Friend:** Main menu → **Play Online → Join by IP** → enter the host's LAN or Tailscale IP. For another port, add it: `192.168.1.5:17471`.
 
-### Handy In-Game Controls (`F8` Menu)
-- **`F8`** — Show or hide the Goat over IP panel (rebindable in the BepInEx config). It hides by itself once you are both in the game.
+### Handy In-Game Controls
+- **Pause menu → Online Co-Op** — See who you play with and your ping, go to your partner, resync, or disconnect. Local co-op is on the same page while you are offline.
+- **`F8`** — The debug panel (`fn` + `F8` on most Macs, rebindable in the BepInEx config). It has the same options, in case the menus don't work after a game update.
 - **`T`** — Decline, or stop waiting, while the bar at the top asks something. **`Y`** agrees to go to the Temple. On a controller the bar shows the buttons.
-- **Prompts** — You both see them. Whoever presses first uses the thing, and the other reads "Lamb is using this" until they are done.
-- **`Warp to Partner`** — Teleport straight to your partner when you're in different non-combat areas.
-- **`Resync`** *(guest)* — Refresh doors, gear, inventory, followers, structures, dialogue, and time from the host without rejoining.
+- **Prompts** — You both see them. Whoever presses first uses the thing, and the other reads who is using it until they are done.
+- **Go to your partner** — Teleport straight to your partner when you're in different non-combat areas.
+- **Resync** *(guest)* — Refresh doors, gear, inventory, followers, structures, dialogue, and time from the host without rejoining.
 
 ---
 
