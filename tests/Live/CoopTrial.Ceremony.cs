@@ -99,7 +99,8 @@ public sealed partial class CoopTrial
         yield return Customise();
         yield return BuyFleece();
         yield return TempleBorders();
-        yield return UpgradeTemple();
+        yield return UpgradeTemple(hostBuys: true);
+        yield return UpgradeTemple(hostBuys: false);
         yield return TwoTrees();
     }
 
@@ -113,9 +114,9 @@ public sealed partial class CoopTrial
             .OrderByDescending(skin => skin.Attachments.Count(entry => parts.Contains(entry.Attachment))).First().Name;
     }
 
-    private IEnumerator OpenFromAltar(string button)
+    private IEnumerator OpenFromAltar(string button, bool hostOpens = true)
     {
-        if (!_host) yield break;
+        if (_host != hostOpens) yield break;
         Interaction_TempleAltar.Instance.OnInteract(Local.state);
         UIAltarMenuController altar = null;
         yield return Within(20f, () => (altar = FindObjectOfType<UIAltarMenuController>()) != null && !altar.IsShowing && !altar.IsHiding, $"No altar menu for {button}");
@@ -184,58 +185,118 @@ public sealed partial class CoopTrial
         }
     }
 
-    private IEnumerator UpgradeTemple()
+    // How many of the new decorations stand, each time one is added, and how long it takes from the first to the last.
+    private readonly List<string> _decorated = new List<string>();
+    private float _decorating;
+    private IEnumerator WatchDecorations(System.Func<bool> until)
     {
+        _decorated.Clear();
+        float first = 0f;
+        while (!until())
+        {
+            TempleDecorationsManager temple = TempleDecorationsManager.Instance;
+            var parts = temple == null ? null : Field<List<GameObject>>(temple, "individualDecorationsToAnimate");
+            if (parts != null && parts.Count > 0)
+            {
+                string standing = $"{parts.Count(part => part != null && part.activeSelf)}/{parts.Count}";
+                if (_decorated.Count == 0 ? standing.StartsWith("0/") : _decorated[_decorated.Count - 1] != standing)
+                {
+                    if (_decorated.Count == 1) first = Time.realtimeSinceStartup;
+                    _decorated.Add(standing);
+                    _decorating = Time.realtimeSinceStartup - first;
+                    MP.Log.Info($"[trial] decorations: {standing}");
+                    if (_decorated.Count == 3) ScreenCapture.CaptureScreenshot(FileName(_role, $"decorations-{parts.Count}.png"));
+                }
+            }
+            yield return null;
+        }
+    }
+
+    private IEnumerator UpgradeTemple(bool hostBuys)
+    {
+        bool buys = _host == hostBuys;
+        string key = hostBuys ? "temple" : "guest-temple";
         yield return Within(20f, () => FreeInTemple, "Not free before the temple");
         CultUpgradeData.TYPE next = (CultUpgradeData.TYPE)(DataManager.Instance.TempleLevel + 1);
         if (_host) foreach (StructuresData.ItemCost cost in CultUpgradeData.GetCost(next)) Inventory.AddItem(cost.CostItem, cost.CostValue);
         yield return new WaitForSecondsRealtime(1f);
-        Mark("ask-temple");
-        yield return new WaitUntil(() => Partner("ask-temple"));
-        yield return OpenFromAltar("_cultUpgradeButton");
+        Mark("ask-" + key);
+        yield return new WaitUntil(() => Partner("ask-" + key));
+        yield return OpenFromAltar("_cultUpgradeButton", hostBuys);
         UICultUpgradesMenuController menu = null;
         yield return Within(20f, () => (menu = FindObjectOfType<UICultUpgradesMenuController>()) != null && !menu.IsShowing, "The temple menu is not on this screen");
         yield return new WaitForSecondsRealtime(1f);
-        if (_host) AccessTools.Method(menu.GetType(), "CultUpgradeMainPurchaseSelected").Invoke(menu, new object[] { next });
+        if (buys) AccessTools.Method(menu.GetType(), "CultUpgradeMainPurchaseSelected").Invoke(menu, new object[] { next });
         yield return Within(6f, () => menu.CanvasGroup != null && !menu.CanvasGroup.interactable, "The upgrade does not move to the middle");
         yield return new WaitForSecondsRealtime(1.6f);
-        yield return HoldAccept("temple", _host);
-        yield return LeavesOnce("temple", typeof(UICultUpgradesMenuController));
+        yield return HoldAccept(key, buys);
+        Coroutine decorations = StartCoroutine(WatchDecorations(() => false));
+        yield return LeavesOnce(key, typeof(UICultUpgradesMenuController));
         // The scene, and then the altar opens this menu by itself.
         UICultUpgradesMenuController again = null;
         yield return Within(40f, () => (again = FindObjectOfType<UICultUpgradesMenuController>()) != null && again != menu, "The temple menu does not come back");
+        StopCoroutine(decorations);
+        string decorated = string.Join(">", _decorated);
+        MP.Log.Info($"[trial] {key} decorated in {_decorating:F1}s: {decorated}");
+        Mark("decorated-" + key, decorated);
+        yield return new WaitUntil(() => Partner("decorated-" + key));
+        if (_decorated.Count < 2 || ReadPartner("decorated-" + key) != decorated) throw new System.Exception($"New decorations: {decorated} here, {ReadPartner("decorated-" + key)} there");
         float seen = Time.realtimeSinceStartup;
         yield return WatchBar(() => Time.realtimeSinceStartup - seen > 7f);
         string lights = string.Join(">", _bar);
         MP.Log.Info($"[trial] sins: {lights}");
-        ScreenCapture.CaptureScreenshot(FileName(_role, "sins.png"));
-        Mark("sins", lights);
-        yield return new WaitUntil(() => Partner("sins"));
-        if (ReadPartner("sins") != lights) throw new System.Exception($"The bar of sins: {lights} here, {ReadPartner("sins")} there");
+        ScreenCapture.CaptureScreenshot(FileName(_role, key + "-sins.png"));
+        Mark("sins-" + key, lights);
+        yield return new WaitUntil(() => Partner("sins-" + key));
+        if (ReadPartner("sins-" + key) != lights) throw new System.Exception($"The bar of sins: {lights} here, {ReadPartner("sins-" + key)} there");
         if (_bar.Count < 2) throw new System.Exception($"No icon lights up: {lights}");
-        if (_host) again.OnCancelButtonInput();
-        yield return Leave("the temple", _host);
+        if (buys) again.OnCancelButtonInput();
+        yield return Leave("the temple", buys);
     }
 
     private static bool Lit(object item, string name) => AccessTools.Field(item.GetType(), name).GetValue(item) is Component part && part != null && part.gameObject.activeSelf && (!(part is Behaviour one) || one.enabled);
+
+    // The look that is highlighted, not the one the temple has.
+    private int OnLook(UICultUpgradesMenuController menu)
+    {
+        var current = MonoSingleton<UINavigatorNew>.Instance.CurrentSelectable as Component;
+        return System.Array.FindIndex(Field<Lamb.UI.Rituals.CultUpgradeItem[]>(menu, "_upgradeShopItems"), item => current != null && item.Button.gameObject == current.gameObject);
+    }
 
     private IEnumerator TempleBorders()
     {
         yield return Within(20f, () => FreeInTemple, "Not free before the borders");
         if (_host) DataManager.Instance.TempleLevel = 3;
         yield return Within(6f, () => DataManager.Instance.TempleLevel == 3, "The temple level does not get here");
+        // Nobody has bought this level, and the game would play the scene of it as soon as a look is chosen.
+        AccessTools.Field(typeof(TempleDecorationsManager), "LAST_DECORATION_LEVEL").SetValue(TempleDecorationsManager.Instance, 3);
         Mark("ask-borders");
         yield return new WaitUntil(() => Partner("ask-borders"));
         yield return OpenFromAltar("_cultUpgradeButton");
         UICultUpgradesMenuController menu = null;
         yield return Within(20f, () => (menu = FindObjectOfType<UICultUpgradesMenuController>()) != null && !menu.IsShowing, "The temple menu is not on this screen");
         string Borders() => string.Join(",", Field<Lamb.UI.Rituals.CultUpgradeItem[]>(menu, "_upgradeShopItems").Select(item => $"{(item.Locked ? "locked" : "open")}{(Lit(item, "_currentBorder") ? "*" : "")}")) +
-            $":{Field<TMPro.TextMeshProUGUI>(menu, "_cultUpgradeItemLevel").text}";
+            $":{Field<TMPro.TextMeshProUGUI>(menu, "_cultUpgradeItemLevel").text}:on {OnLook(menu)}";
         _sameBefore = null;
         yield return Same("borders", Borders);
         foreach (CultUpgradeData.TYPE border in new[] { (CultUpgradeData.TYPE)101, (CultUpgradeData.TYPE)100 })
         {
-            if (_host) AccessTools.Method(menu.GetType(), "BorderItemSelected").Invoke(menu, new object[] { border });
+            MMButton look = Field<Lamb.UI.Rituals.CultUpgradeItem[]>(menu, "_upgradeShopItems")[(int)border - 100].Button;
+            if (_host) MonoSingleton<UINavigatorNew>.Instance.NavigateToNew(look);
+            yield return Same("on-" + (int)border, Borders);
+            if (OnLook(menu) != (int)border - 100) throw new System.Exception($"Not on {border} but on {OnLook(menu)}");
+            Mark("choose-" + (int)border);
+            yield return new WaitUntil(() => Partner("choose-" + (int)border));
+            if (_host) look.onClick.Invoke();
+            float white = 0f;
+            UnityEngine.UI.Image flash = Field<UnityEngine.UI.Image>(Field<Lamb.UI.Rituals.CultUpgradeItem>(menu, "_cultUpgradeItem"), "_flashIcon");
+            for (float end = Time.realtimeSinceStartup + 1.5f; Time.realtimeSinceStartup < end;)
+            {
+                if (flash.gameObject.activeInHierarchy) white = Mathf.Max(white, flash.color.a);
+                yield return null;
+            }
+            MP.Log.Info($"[trial] border-{(int)border} lights the icon up: {white:F2}");
+            if (white < 0.9f) throw new System.Exception($"The icon does not light up for {border}: {white:F2}");
             yield return Same("border-" + (int)border, Borders);
         }
         if (_host) menu.OnCancelButtonInput();
