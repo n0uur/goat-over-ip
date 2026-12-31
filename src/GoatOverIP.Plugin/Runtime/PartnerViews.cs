@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using GoatOverIP.Core.Net;
 using GoatOverIP.Core.Session;
@@ -12,7 +13,7 @@ namespace GoatOverIP.Plugin.Runtime
     // Things the game shows only on the machine they happen on, although both players would see them on a shared screen.
     public sealed class PartnerViews
     {
-        private enum Message : byte { Fight = 1, FightOver, MysticLight, Line, Found }
+        private enum Message : byte { Fight = 1, FightOver, MysticLight, Line, Found, Orb }
 
         private const float LineInterval = 1f / 15f, LineSilence = 1f, FoundPatience = 30f;
         private static readonly FieldInfo Hooks = AccessTools.Field(typeof(Interaction_Fishing), "fishingHooks");
@@ -41,6 +42,7 @@ namespace GoatOverIP.Plugin.Runtime
         /// <summary>For the trial.</summary>
         internal Vector3? Fight => _fight;
         internal bool PartnerLineShown { get; private set; }
+        internal int OrbsShown { get; private set; }
 
         public PartnerViews(MultiplayerRuntime runtime, Action<byte[], DeliveryMode> send)
         {
@@ -82,6 +84,9 @@ namespace GoatOverIP.Plugin.Runtime
                 case Message.Line:
                     bool shown = r.ReadBool();
                     ShowLine(shown, EncounterValues.ReadVector3(r));
+                    break;
+                case Message.Orb:
+                    ShowOrb(r);
                     break;
                 case Message.Found:
                     _found = new Find
@@ -210,6 +215,75 @@ namespace GoatOverIP.Plugin.Runtime
             }
             ((Transform[])Hooks.GetValue(spot))[1].gameObject.SetActive(shown);
             ((Transform[])Lines.GetValue(spot))[1].gameObject.SetActive(shown);
+        }
+
+        // ---------------- DEVOTION ----------------
+
+        // Orbs fly into a shrine when followers have prayed, which only the host's do, and to a player who collects them, levels a follower
+        // up or picks something. Each time only the machine it happens on draws them.
+        private const int MostOrbs = 30;
+        private const float SameOrb = 1f;
+        private readonly Queue<KeyValuePair<float, Vector3>> _ownOrbs = new Queue<KeyValuePair<float, Vector3>>();
+        private bool _showingOrb;
+        private int _orbs;
+        private float _orbsSince;
+
+        // Crusades and ceremonies have orbs of their own, which LootSyncService and SermonShow take care of.
+        private static bool OrbsHere => PlayerFarming.Location != FollowerLocation.None && PlayerFarming.Location != FollowerLocation.Church && !EncounterSyncService.InDungeon;
+
+        private bool DrewItself(Vector3 from)
+        {
+            while (_ownOrbs.Count > 0 && Time.unscaledTime - _ownOrbs.Peek().Key > SameOrb) _ownOrbs.Dequeue();
+            foreach (KeyValuePair<float, Vector3> own in _ownOrbs) if (Vector3.Distance(own.Value, from) < 0.3f) return true;
+            return false;
+        }
+
+        internal void OnOrb(GameObject target, Vector3 from, Color color, float scale, float speed)
+        {
+            if (_showingOrb || target == null || !Connected || !OrbsHere) return;
+            _ownOrbs.Enqueue(new KeyValuePair<float, Vector3>(Time.unscaledTime, from));
+            // What a shared scene shows is played on both machines already.
+            if (_runtime.CutsceneSync.IsRunningShared || _runtime.CutsceneSync.IsMirroring || !_runtime.Arrival.Over || Partner == null || !Partner.gameObject.activeInHierarchy) return;
+            // Holding the button long enough empties a full shrine within a second.
+            if (Time.unscaledTime - _orbsSince > 1f)
+            {
+                _orbsSince = Time.unscaledTime;
+                _orbs = 0;
+            }
+            if (++_orbs > MostOrbs) return;
+            PlayerFarming player = target.GetComponentInParent<PlayerFarming>();
+            Vector3 to = target.transform.position;
+            // Most fly to the head, some to the feet.
+            bool head = player != null && player.CameraBone != null && player.CameraBone == target;
+            Send(Message.Orb, w =>
+            {
+                w.WriteByte((byte)(player == null ? 0 : player.isLamb ? 1 : 2));
+                w.WriteBool(head);
+                EncounterValues.Write(w, to);
+                EncounterValues.Write(w, from);
+                foreach (float value in new[] { color.r, color.g, color.b, color.a, scale, speed }) w.WriteSingle(value);
+            });
+        }
+
+        private void ShowOrb(NetReader r)
+        {
+            byte who = r.ReadByte();
+            bool head = r.ReadBool();
+            Vector3 to = EncounterValues.ReadVector3(r), from = EncounterValues.ReadVector3(r);
+            var color = new Color(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+            float scale = r.ReadSingle(), speed = r.ReadSingle();
+            if (!OrbsHere || PlayerFarming.Instance == null || MMTransition.IsPlaying || DrewItself(from)) return;
+            PlayerFarming player = who == 0 ? null : PlayerFarming.players.Find(one => one != null && one.isLamb == (who == 1));
+            if (who != 0 && player == null) return;
+            _showingOrb = true;
+            // Only for show: the devotion itself is counted where it was given or taken.
+            try
+            {
+                if (player != null) SoulCustomTarget.Create(head && player.CameraBone != null ? player.CameraBone : player.gameObject, from, color, null, scale, speed);
+                else SoulCustomTarget.Create(to, from, color, null, scale, speed);
+            }
+            finally { _showingOrb = false; }
+            OrbsShown++;
         }
 
         // ---------------- BLUEPRINTS AND OTHER FINDS ----------------

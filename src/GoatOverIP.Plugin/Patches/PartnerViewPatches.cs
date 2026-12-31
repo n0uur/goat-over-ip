@@ -50,6 +50,10 @@ namespace GoatOverIP.Plugin.Patches
         [HarmonyPostfix, HarmonyPatch(typeof(Interaction_MysticShop), "OnEnable")]
         private static void MysticShop(Interaction_MysticShop __instance) => Views?.Watch(__instance);
 
+        [HarmonyPostfix, HarmonyPatch(typeof(SoulCustomTarget), nameof(SoulCustomTarget.Create), typeof(GameObject), typeof(Vector3), typeof(Color), typeof(System.Action),
+            typeof(float), typeof(float), typeof(bool), typeof(bool), typeof(bool), typeof(string), typeof(string), typeof(bool))]
+        private static void Orb(GameObject __0, Vector3 __1, Color __2, float __4, float __5) => Views?.OnOrb(__0, __1, __2, __4, __5);
+
         [HarmonyPostfix, HarmonyPatch(typeof(FoundItemPickUp), "CreateMenuWeapon")]
         private static void Found(FoundItemPickUp __instance) => Views?.OnFound(__instance, InventoryItem.ITEM_TYPE.NONE, null);
 
