@@ -64,6 +64,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         var cards = new Harmony("com.n0uur.goatoverip.trial");
         cards.Patch(AccessTools.Method(typeof(UnityEngine.Object), nameof(UnityEngine.Object.Destroy), new[] { typeof(UnityEngine.Object) }), new HarmonyMethod(typeof(CoopTrial), nameof(NoteCardGone)));
         cards.Patch(AccessTools.Method(typeof(PickUp), nameof(PickUp.PickMeUp)), new HarmonyMethod(typeof(CoopTrial), nameof(NoteCardTaken)));
+        if (Only("dlc")) PretendWithoutWoolhaven();
         MP.Runtime.StartCoroutine(Run());
     }
 
@@ -180,6 +181,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         CountMarker();
         WatchTrip();
         NotePlayed();
+        NoteSwings();
         NoteSlowFrame();
         WatchWalkIn();
         WatchRise();
@@ -451,15 +453,27 @@ public sealed partial class CoopTrial : BaseUnityPlugin
     private IEnumerator Steps()
     {
         LoadEveryClass();
+        if (Only("dlc"))
+        {
+            yield return WoolhavenRules();
+            Mark("pass");
+            yield break;
+        }
         if (Only("menu"))
         {
             yield return Menus();
             yield break;
         }
         // The tour of the rooms and the crusade (GOIP_COOP_ONLY=crusade) need no cult, only two players standing in one.
-        if (!Only("rooms") && !Only("crusade") && !Only("ghost") && !Only("trip") && !Only("decor") && !Only("revive") && !Only("death") && !Only("fall") && !Only("views") && !Only("arms") && !Only("heads")) yield return Base();
+        if (!Only("rooms") && !Only("crusade") && !Only("ghost") && !Only("trip") && !Only("decor") && !Only("revive") && !Only("death") && !Only("fall") && !Only("views") && !Only("arms") && !Only("heads") && !Only("work")) yield return Base();
         else yield return Meet();
         MP.Log.Info($"[trial] window really at {Screen.mainWindowPosition}, {Screen.width}x{Screen.height}");
+        if (Only("work"))
+        {
+            yield return WatchWork();
+            Mark("pass");
+            yield break;
+        }
         if (Only("views"))
         {
             yield return WatchViews();
@@ -469,6 +483,12 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         if (Only("trip"))
         {
             yield return Trip();
+            yield break;
+        }
+        if (Only("away"))
+        {
+            yield return WorkWithoutHost();
+            Mark("pass");
             yield break;
         }
         // GOIP_COOP_ONLY=join ends when the Goat has arrived, =cult when both are back from the Temple.
