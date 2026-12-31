@@ -69,6 +69,10 @@ namespace GoatOverIP.Plugin.Runtime
         private WeaponRunScope? _partnerScope;
         private WeaponLoadout _partnerLoadout;
         private double _partnerActiveAt;
+        // Not seen armed since they arrived.
+        private bool _partnerArriving = true;
+        // Host: what the partner last carried in this crusade. Whoever loses the connection gets it back.
+        private WeaponLoadout? _partnerGear;
 
         // The podium or pickup whose native OnInteract we are inside of.
         private Interaction _executing;
@@ -132,7 +136,11 @@ namespace GoatOverIP.Plugin.Runtime
         public void Tick()
         {
             Purge();
-            if (!TryGetScope(out WeaponRoomScope scope)) return;
+            if (!TryGetScope(out WeaponRoomScope scope))
+            {
+                if (PlayerFarming.Location == FollowerLocation.Base) _partnerGear = null;
+                return;
+            }
 
             // Vanilla would hand an arriving Goat the Lamb's weapon or a level 1 Sword on both games. Offers and catch-up replace that.
             CoopManager.PreventWeaponSpawn = true;
@@ -165,6 +173,7 @@ namespace GoatOverIP.Plugin.Runtime
             _pendingClaimId = 0;
             _sentScope = null;
             _partnerScope = null;
+            _partnerArriving = true;
             _lastSummary = null;
 
             if (_runtime.Session.HasRemotePlayers) return;
@@ -529,10 +538,24 @@ namespace GoatOverIP.Plugin.Runtime
             }
 
             double idle = Time.unscaledTimeAsDouble - _partnerActiveAt;
-            if (!WeaponRules.TryGetCatchUp(WeaponNative.ReadLoadout(lamb), _partnerLoadout, weaponOpen, curseOpen, idle, out WeaponLoadout gear)) return;
+            WeaponLoadout source = WeaponNative.ReadLoadout(lamb);
+            if (_partnerGear is WeaponLoadout own)
+            {
+                if (own.Weapon != WeaponLoadout.NoEquipment && source.Weapon != WeaponLoadout.NoEquipment)
+                {
+                    source.Weapon = own.Weapon;
+                    source.WeaponLevel = own.WeaponLevel;
+                }
+                if (own.Curse != WeaponLoadout.NoEquipment && source.Curse != WeaponLoadout.NoEquipment)
+                {
+                    source.Curse = own.Curse;
+                    source.CurseLevel = own.CurseLevel;
+                }
+            }
+            if (!WeaponRules.TryGetCatchUp(source, _partnerLoadout, weaponOpen, curseOpen, idle, out WeaponLoadout gear, _partnerArriving)) return;
             _partnerActiveAt = Time.unscaledTimeAsDouble;
             _send(WeaponPackets.BuildCatchUp(run, gear), DeliveryMode.ReliableOrdered);
-            _log.Info($"[WEAPON] Partner is unarmed with nothing left to choose; copying the Lamb's gear: {gear}");
+            _log.Info($"[WEAPON] Partner is unarmed with nothing left to choose; handing over {(_partnerGear.HasValue ? "what they had" : "the Lamb's gear")}: {gear}");
         }
 
         // ---------------- CLIENT ----------------
@@ -737,7 +760,7 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 WeaponNative.Equip(local, WeaponOfferKind.Curse, gear.Curse, gear.CurseLevel);
             }
-            _log.Info($"[WEAPON] Joined after the opening choice; received the Lamb's gear: {gear}");
+            _log.Info($"[WEAPON] Joined after the opening choice; received {gear}");
         }
 
         // ---------------- LOADOUTS ----------------
@@ -765,6 +788,11 @@ namespace GoatOverIP.Plugin.Runtime
             _partnerScope = scope;
             _partnerLoadout = loadout;
             _partnerActiveAt = Time.unscaledTimeAsDouble;
+            if (loadout.Weapon != WeaponLoadout.NoEquipment)
+            {
+                _partnerArriving = false;
+                if (IsHost) _partnerGear = loadout;
+            }
             _log.Info($"[WEAPON] Partner loadout {loadout} in {scope}");
 
             if (!TryGetScope(out WeaponRoomScope current) || !current.Run.Equals(scope)) return;

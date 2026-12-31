@@ -568,6 +568,9 @@ namespace GoatOverIP.Plugin.Runtime
 
         // ---------------- COLLECTING ----------------
 
+        /// <summary>A pickup of this player is paying out. Only the collector's game does that, also in the middle of a shared scene.</summary>
+        internal int Paying;
+
         /// <summary>Runs before a pickup pays out. False stops the native collect for now.</summary>
         public bool BeforeCollect(PickUp body, out bool showOnly)
         {
@@ -764,7 +767,9 @@ namespace GoatOverIP.Plugin.Runtime
             }
             else if (Banks(entry))
             {
-                Inventory.AddItem((InventoryItem.ITEM_TYPE)entry.Item.Type, entry.Item.Quantity);
+                Paying++;
+                try { Inventory.AddItem((InventoryItem.ITEM_TYPE)entry.Item.Type, entry.Item.Quantity); }
+                finally { Paying--; }
                 Drop(entry);
             }
             else

@@ -80,6 +80,23 @@ namespace GoatOverIP.Plugin.Patches
                 Sync?.OnCurseCast(__instance, __state, smallScale, isFromFamiliar);
         }
 
+        [HarmonyPatch(typeof(PoisonBomb), "BombLanded")]
+        private static class GoopPoolPatch
+        {
+            private static void Prefix(PoisonBomb __instance, out UnityEngine.Random.State? __state)
+            {
+                __state = null;
+                if (!CurseDice.TryGet(__instance, out int seed)) return;
+                __state = UnityEngine.Random.state;
+                UnityEngine.Random.InitState(seed);
+            }
+
+            private static void Finalizer(UnityEngine.Random.State? __state)
+            {
+                if (__state.HasValue) UnityEngine.Random.state = __state.Value;
+            }
+        }
+
         // ---------------- KNOCKOUT AND REVIVE ----------------
 
         [HarmonyPatch(typeof(PlayerController), "OnDie")]

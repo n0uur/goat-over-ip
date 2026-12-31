@@ -645,8 +645,10 @@ namespace GoatOverIP.Plugin.Runtime
             w.WriteSingle(charge);
             // Native reach of an aimed curse.
             bool mouse = spells.playerFarming.canUseKeyboard && InputManager.General.MouseInputActive;
-            EncounterValues.Write(w, mouse ? MouseTarget(spells, 6f) - spells.transform.position : SpellTarget(spells));
+            Vector3 target = mouse ? MouseTarget(spells, 6f) - spells.transform.position : SpellTarget(spells);
+            EncounterValues.Write(w, target);
             Encounter.Send(w);
+            CurseDice.Mark(spells, spells.AimAngle, target);
         }
 
         private void ReceiveCurse(NetReader r)
@@ -671,7 +673,10 @@ namespace GoatOverIP.Plugin.Runtime
                 {
                     case EquipmentType.Tentacles: spells.Spell_Tentacle(shooter: partner.gameObject); break;
                     case EquipmentType.EnemyBlast: spells.Spell_EnemyBlast(shooter: partner.gameObject); break;
-                    case EquipmentType.ProjectileAOE: spells.Spell_ProjectileAOE(shooter: partner.gameObject); break;
+                    case EquipmentType.ProjectileAOE:
+                        spells.Spell_ProjectileAOE(shooter: partner.gameObject);
+                        CurseDice.Mark(spells, angle, target);
+                        break;
                     case EquipmentType.MegaSlash: spells.Spell_MegaSlash(shooter: partner.gameObject); break;
                     case EquipmentType.Fireball: spells.Spell_Fireball(curse, shooter: partner.gameObject); break;
                     case EquipmentType.Barrier: spells.Spell_Barrier(curse, false, partner.gameObject, 1f, angle); break;

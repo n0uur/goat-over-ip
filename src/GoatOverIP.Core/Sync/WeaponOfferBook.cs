@@ -123,6 +123,9 @@ namespace GoatOverIP.Core.Sync
         /// <summary>Longer than any native pick-up routine, so a pick in progress is never mistaken for an unarmed player.</summary>
         public const double CatchUpDelaySeconds = 6.0;
 
+        /// <summary>For a partner who only just arrived and so cannot be in the middle of a pick.</summary>
+        public const double ArrivalCatchUpDelaySeconds = 1.0;
+
         /// <summary>Index of the local podium an offer belongs to, or -1. Candidates with a null path are already bound.</summary>
         public static int MatchOffer(in WeaponOffer offer, IReadOnlyList<WeaponOffer> candidates)
         {
@@ -154,10 +157,11 @@ namespace GoatOverIP.Core.Sync
             bool weaponOfferOpen,
             bool curseOfferOpen,
             double secondsSincePartnerActivity,
-            out WeaponLoadout gear)
+            out WeaponLoadout gear,
+            bool justArrived = false)
         {
             gear = new WeaponLoadout { Weapon = WeaponLoadout.NoEquipment, Curse = WeaponLoadout.NoEquipment };
-            if (secondsSincePartnerActivity < CatchUpDelaySeconds) return false;
+            if (secondsSincePartnerActivity < (justArrived ? ArrivalCatchUpDelaySeconds : CatchUpDelaySeconds)) return false;
 
             if (partner.Weapon == WeaponLoadout.NoEquipment && !weaponOfferOpen)
             {

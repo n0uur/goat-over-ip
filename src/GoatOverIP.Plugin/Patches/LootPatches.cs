@@ -288,11 +288,14 @@ namespace GoatOverIP.Plugin.Patches
             if (sync == null) return true;
             bool run = sync.BeforeCollect(__instance, out __state);
             if (__state) __instance.AddToInventory = false;
+            sync.Paying++;
             return run;
         }
 
         private static void Finalizer(PickUp __instance, bool __state)
         {
+            LootSyncService sync = Plugin.Runtime?.LootSync;
+            if (sync != null && sync.Paying > 0) sync.Paying--;
             if (__state) __instance.AddToInventory = true;
         }
     }

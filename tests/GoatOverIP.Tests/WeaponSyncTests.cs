@@ -160,6 +160,10 @@ namespace GoatOverIP.Tests
 
             // Lamb has nothing to copy: no starter sword appears.
             Assert.False(WeaponRules.TryGetCatchUp(unarmed, unarmed, false, false, settled, out _));
+            // Whoever just joined is not in the middle of a pick, but may still have one to make.
+            Assert.True(WeaponRules.TryGetCatchUp(lamb, unarmed, false, false, WeaponRules.ArrivalCatchUpDelaySeconds, out _, justArrived: true));
+            Assert.False(WeaponRules.TryGetCatchUp(lamb, unarmed, false, false, WeaponRules.ArrivalCatchUpDelaySeconds - 0.5, out _, justArrived: true));
+            Assert.False(WeaponRules.TryGetCatchUp(lamb, unarmed, true, true, settled, out _, justArrived: true));
 
             // Only the slot that can no longer be chosen is copied.
             Assert.True(WeaponRules.TryGetCatchUp(lamb, unarmed, false, true, settled, out WeaponLoadout gear));

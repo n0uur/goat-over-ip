@@ -18,6 +18,10 @@ namespace GoatOverIP.Plugin.Runtime
         private readonly Action<byte[], DeliveryMode> _sendToHostOrBroadcast;
         private readonly Action<int, byte[], DeliveryMode> _sendToPeer;
 
+        private static readonly HarmonyLib.AccessTools.FieldRef<Inventory.ItemAddedToDungeonInventory> BagChanged =
+            HarmonyLib.AccessTools.StaticFieldRefAccess<Inventory.ItemAddedToDungeonInventory>(
+                HarmonyLib.AccessTools.Field(typeof(Inventory), "OnItemAddedToDungeonInventory"));
+
         // Re-entrancy guards so applying an authoritative network update doesn't re-broadcast it.
         public bool IsApplyingInventoryFromNet { get; private set; }
 
@@ -134,7 +138,7 @@ namespace GoatOverIP.Plugin.Runtime
         public void OnLocalInventoryChanged(int itemType, int delta, bool forceNormal, int reserved = 0)
         {
             if (IsApplyingInventoryFromNet || !_session.HasRemotePlayers || _session.Phase != ConnectionPhase.InGame ||
-                Plugin.Runtime.CutsceneSync.SuppressClientWorldEffects)
+                (Plugin.Runtime.CutsceneSync.SuppressClientWorldEffects && Plugin.Runtime.LootSync.Paying == 0))
             {
                 return;
             }
@@ -198,6 +202,8 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 InventorySnapshot.Apply(r, BeginApplyInventory, ApplyInventoryRow);
                 Inventory.OnInventoryUpdated?.Invoke();
+                // The bag shown during a crusade redraws only for this, whatever the item.
+                BagChanged()?.Invoke(InventoryItem.ITEM_TYPE.NONE);
             }
             finally
             {
