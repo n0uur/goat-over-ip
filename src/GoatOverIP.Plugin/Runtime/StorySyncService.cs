@@ -71,6 +71,7 @@ namespace GoatOverIP.Plugin.Runtime
         private int _roomResult, _resultsOffer = -1, _resultsLevels;
         private double _resultsAt;
         private bool _closeResults, _closedResults;
+        private float _resultsRun;
         private bool _prologueShown;
 
         private bool Host => _runtime.Session.IsHost;
@@ -149,6 +150,7 @@ namespace GoatOverIP.Plugin.Runtime
                 case StoryMessage.ResultsOpen:
                     _resultsOffer = r.ReadInt32();
                     _resultsLevels = r.ReadInt32();
+                    _resultsRun = r.ReadSingle();
                     _resultsAt = Now;
                     if (!Cutscene.PartnerHere || !Enum.IsDefined(typeof(Results), _resultsOffer) || _resultsLevels < 0 || _resultsLevels > 100) _resultsOffer = -1;
                     break;
@@ -617,6 +619,7 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 w.WriteInt32((int)result);
                 w.WriteInt32(levels);
+                w.WriteSingle(Time.time - DataManager.Instance.dungeonRunDuration);
             });
         }
 
@@ -648,10 +651,22 @@ namespace GoatOverIP.Plugin.Runtime
                 _closeResults = false;
                 return;
             }
-            // This machine may be about to open the same screen by itself. Not when both have fallen: only the host plays that death.
-            if ((_resultsOffer != (int)Results.Killed && Now - _resultsAt < NativeGrace) || MMTransition.IsPlaying) return;
+            // This machine may be about to open the same screen by itself. Not when both have fallen or the Lamb took them home: only the
+            // host plays that.
+            bool escaped = _resultsOffer == (int)Results.Escaped;
+            if (_resultsOffer != (int)Results.Killed && !escaped && Now - _resultsAt < NativeGrace || MMTransition.IsPlaying) return;
+            // Somebody who joined on the way has no idea when it began.
+            if (_resultsRun >= 0f)
+                using (_runtime.CultState.Quiet()) DataManager.Instance.dungeonRunDuration = Time.time - _resultsRun;
             MonoSingleton<UIManager>.Instance.ShowDeathScreenOverlay((Results)_resultsOffer, _resultsLevels);
+            if (!escaped) return;
+            AudioManager.Instance.PlayOneShot("event:/pentagram_platform/pentagram_platform_curse");
+            AudioManager.Instance.PlayOneShot("event:/ui/heretics_defeated");
+            AudioManager.Instance.PlayMusic("event:/music/game_over/game_over");
         }
+
+        /// <summary>The guest's screen counts what the crusade brought, and what of it is lost. The host has counted already.</summary>
+        internal bool CountsBag => _runtime.Session.IsClient && (_resultsOffer >= 0 || OpenResults != null);
 
         // A second native caller gets the screen that is already open.
         internal static UIDeathScreenOverlayController OpenResults

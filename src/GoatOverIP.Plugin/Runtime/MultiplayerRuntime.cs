@@ -65,6 +65,8 @@ namespace GoatOverIP.Plugin.Runtime
         internal AdventureMapSync AdventureMap { get; private set; }
         public SharedChoiceSync SharedChoice { get; private set; }
         public GoatArrival Arrival { get; private set; }
+        internal BrokenProps Broken { get; private set; }
+        internal CultNotes Notes { get; private set; }
         public PartnerViews Views { get; private set; }
         private uint _playerStateSeq;
 
@@ -134,6 +136,8 @@ namespace GoatOverIP.Plugin.Runtime
             AdventureMap = new AdventureMapSync(this, SendToHostOrBroadcast);
             SharedChoice = new SharedChoiceSync(this, SendToHostOrBroadcast, log);
             Arrival = new GoatArrival(this, SendToHostOrBroadcast, log);
+            Broken = new BrokenProps(this);
+            Notes = new CultNotes(this, SendToHostOrBroadcast);
             Views = new PartnerViews(this, SendToHostOrBroadcast);
             CultState = new CultStateSyncService(this, SendToHostOrBroadcast, log);
             SaveSync.Shared = cult =>
@@ -425,6 +429,7 @@ namespace GoatOverIP.Plugin.Runtime
             AdventureMap.Reset();
             SharedChoice.Reset();
             Arrival.Reset();
+            Notes.Reset();
             Views.Reset();
             CultState.Reset();
             FollowerSync.Reset();
@@ -568,6 +573,9 @@ namespace GoatOverIP.Plugin.Runtime
                 StorySync.Tick();
                 SharedChoice.Tick();
                 Arrival.Tick();
+                Broken.Tick();
+                Notes.Tick();
+                CarriedBody.Tick(RemotePlayers.RemotePlayer);
                 Views.Tick();
             }
             CrusadeSync.Tick();
@@ -971,6 +979,9 @@ namespace GoatOverIP.Plugin.Runtime
                     case PacketType.AdventureMapChoice:
                         AdventureMap.Handle(r);
                         break;
+                    case PacketType.CultNote:
+                        Notes.Handle(r);
+                        break;
                     case PacketType.GoatArrival:
                         Arrival.Handle(r);
                         break;
@@ -1148,6 +1159,7 @@ namespace GoatOverIP.Plugin.Runtime
             int transferId = _nextTransferId++;
             _pendingAck = transferId;
             Arrival.Expect();
+            Broken.Forget();
             SnapshotSplitResult split = SnapshotChunker.Split(transferId, rawSave, ProtocolConstants.SnapshotChunkSize);
 
             NetWriter begin = new NetWriter(PacketType.SaveSnapshotBegin, 64);

@@ -642,6 +642,13 @@ namespace GoatOverIP.Plugin.Runtime
             ApplyPartnerHit(() => prop.DealDamage(prop.CurrentHP + 1f, attacker, location, BreakBlocking: true, type, dealDamageImmediately: true));
         }
 
+        /// <summary>As if the partner had broken it, whose game has given out what was in it.</summary>
+        internal void BreakForPartner(Health prop)
+        {
+            if (Partner == null) return;
+            ApplyPartnerHit(() => prop.DealDamage(prop.CurrentHP + 1f, Partner.gameObject, prop.transform.position, BreakBlocking: true, dealDamageImmediately: true));
+        }
+
         private void ApplyPartnerHit(Action hit)
         {
             bool before = _applyingPartnerHit;
@@ -792,6 +799,9 @@ namespace GoatOverIP.Plugin.Runtime
                     return true;
                 case EncounterMessage.BreakableBroken:
                     if (current || room == 0 && Encounter.Room == 0 && !EncounterSyncService.InDungeon && Partner != null && Partner.gameObject.activeInHierarchy) ReceiveBroken(r);
+                    return true;
+                case EncounterMessage.BrokenProps:
+                    if (current) Plugin.Runtime.Broken.Receive(r);
                     return true;
                 case EncounterMessage.CurseCast:
                     if (current) ReceiveCurse(r);

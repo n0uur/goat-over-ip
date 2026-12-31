@@ -101,8 +101,8 @@ namespace GoatOverIP.Plugin.Runtime
         // ---------------- WATCHING THE PARTNER COME HOME ----------------
 
         private const float Gathering = 2f;
-        private static readonly int WarpIn = Animator.StringToHash("warpIn");
-        private static PlayerFarming _gathering;
+        private static readonly int WarpIn = Animator.StringToHash("warpIn"), WarpOut = Animator.StringToHash("warpOut");
+        private static PlayerFarming _gathering, _leaving;
         private static float _gatheringSince;
 
         // Here the partner's arrival is only an animation from the network. What the circle adds to it belongs to the native routine
@@ -113,27 +113,47 @@ namespace GoatOverIP.Plugin.Runtime
             PlayerFarming local = runtime.RemotePlayers.LocalPlayer, partner = runtime.RemotePlayers.RemotePlayer;
             Interaction_BaseTeleporter circle = Interaction_BaseTeleporter.Instance;
             if (local == null || partner == null || circle == null || partner.Spine?.AnimationState == null || !partner.gameObject.activeInHierarchy) return;
-            // Both come home together, and the native routine looks after both.
-            if (local.state.CURRENT_STATE == StateMachine.State.CustomAnimation) return;
+            // After a crusade both rise at nearly the same time, each in their own routine. The circle is the same one.
+            bool busy = local.state.CURRENT_STATE == StateMachine.State.CustomAnimation && Vector2.Distance(local.transform.position, circle.transform.position) < 1f;
+            if (_together && busy) return;
 
             Spine.TrackEntry track = partner.Spine.AnimationState.GetCurrent(0);
-            bool rising = track?.Animation?.Name == "warp-in-up";
-            Gather(circle, partner, rising);
-            if (rising && Burst(track.Animation, out float begins, out float ends) && track.TrackTime >= begins && track.TrackTime < ends) Paint(circle, partner);
+            bool rising = track?.Animation?.Name == "warp-in-up", leaving = track?.Animation?.Name == "warp-out-down";
+            Leave(circle, partner, leaving, rising, busy);
+            Gather(circle, partner, rising || leaving, busy);
+            if ((rising || leaving) && Burst(track.Animation, out float begins, out float ends) && track.TrackTime >= begins && track.TrackTime < ends) Paint(circle, partner);
             else Unpaint(circle, partner);
         }
 
-        // For a second the circle gathers and nobody stands in it.
-        private static void Gather(Interaction_BaseTeleporter circle, PlayerFarming partner, bool rising)
+        // The circle opens under somebody who goes elsewhere, and once more should they think better of it.
+        private static void Leave(Interaction_BaseTeleporter circle, PlayerFarming partner, bool leaving, bool rising, bool busy)
         {
-            bool waits = !rising && partner.state.CURRENT_STATE == StateMachine.State.CustomAnimation &&
+            if (leaving && _leaving != partner)
+            {
+                _leaving = partner;
+                if (!busy) Turn(circle, WarpOut);
+            }
+            if (leaving || _leaving == null) return;
+            _leaving = null;
+            if (rising && !busy) Turn(circle, WarpIn);
+        }
+
+        private static void Turn(Interaction_BaseTeleporter circle, int way)
+        {
+            circle.animator.SetTrigger(way);
+            AudioManager.Instance.PlayOneShot("event:/pentagram/pentagram_teleport_segment", circle.gameObject);
+        }
+
+        // For a second the circle gathers and nobody stands in it.
+        private static void Gather(Interaction_BaseTeleporter circle, PlayerFarming partner, bool seen, bool busy)
+        {
+            bool waits = !seen && partner.state.CURRENT_STATE == StateMachine.State.CustomAnimation &&
                 Vector2.Distance(partner.transform.position, circle.transform.position) < 1f;
             if (waits && _gathering != partner)
             {
                 _gathering = partner;
                 _gatheringSince = Time.unscaledTime;
-                circle.animator.SetTrigger(WarpIn);
-                AudioManager.Instance.PlayOneShot("event:/pentagram/pentagram_teleport_segment", circle.gameObject);
+                if (!busy) Turn(circle, WarpIn);
             }
             if (_gathering == null) return;
             bool hidden = waits && Time.unscaledTime - _gatheringSince < Gathering;
@@ -151,6 +171,8 @@ namespace GoatOverIP.Plugin.Runtime
                     if (mark.Data.Name == "warp-in-burst_start") begins = mark.Time;
                     else if (mark.Data.Name == "warp-in-burst_end") ends = mark.Time;
             }
+            // Whoever sinks into it stays black.
+            if (ends <= begins) ends = rise.Duration;
             return begins >= 0f && ends > begins;
         }
 

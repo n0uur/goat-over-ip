@@ -173,6 +173,9 @@ namespace GoatOverIP.Plugin.Runtime
             return visit.Sequence > 0 && !NativeRoomExit.IsUsed(_committedDoor) && TryGetRoom(out _, out RoomPosition position) && visit.Position.Matches(position);
         }
 
+        /// <summary>Guest: standing in the room the host is in, and not only on the way there.</summary>
+        internal bool IsSettled => TryGetVisit(out RoomVisit visit) && _acknowledgedVisit == visit.Sequence;
+
         internal bool PartnerAttached(RoomVisit visit) => _partnerVisit.Matches(visit);
 
         internal bool TryDescribeExit(Door door, out RoomExit exit)

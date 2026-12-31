@@ -13,9 +13,9 @@ namespace GoatOverIP.Plugin.Runtime
     // machine moves its own player, whose animation the partner sees anyway, and adds sound and light.
     public sealed class GoatArrival
     {
-        private enum Message : byte { Ready, Play, Skip }
+        private enum Message : byte { Ready, Play, Skip, Drop }
 
-        private const float SettledFor = 1f, GuestPatience = 12f, LoadingPatience = 60f;
+        private const float SettledFor = 1f, SettledInRun = 0.25f, GuestPatience = 12f, LoadingPatience = 60f;
         // Long enough to answer how hard a new cult should be, which is what the host is asked just as the first guest arrives.
         private const float HostPatience = 30f, AnswerPatience = 35f, TellAfter = 2f, Beside = 1.5f, Near = 3f, LongestShow = 7f;
 
@@ -26,7 +26,7 @@ namespace GoatOverIP.Plugin.Runtime
         private static readonly AccessTools.FieldRef<PlayerFarming, bool> MarkerVisible = AccessTools.FieldRefAccess<PlayerFarming, bool>("isCoopIndicatorVisible");
         private PlayerFarming _hiddenGoat;
         private bool _markerWasVisible;
-        private bool _expected, _ready, _told;
+        private bool _expected, _ready, _told, _held, _shielded;
         private float _since, _freeSince;
         private Coroutine _show;
 
@@ -34,6 +34,8 @@ namespace GoatOverIP.Plugin.Runtime
         public int Shown { get; private set; }
         /// <summary>The Goat is here, with or without a show.</summary>
         public bool Over => !_expected && _show == null;
+        /// <summary>The guest waits unseen, and can do nothing meanwhile.</summary>
+        internal bool Holds => _held;
 
         public GoatArrival(MultiplayerRuntime runtime, Action<byte[], DeliveryMode> send, FileLogger log)
         {
@@ -62,6 +64,7 @@ namespace GoatOverIP.Plugin.Runtime
             _show = null;
             _expected = _ready = _told = false;
             Reveal();
+            Release();
         }
 
         public void Handle(NetReader r)
@@ -78,7 +81,7 @@ namespace GoatOverIP.Plugin.Runtime
                 _ready = true;
                 _since = Time.unscaledTime;
             }
-            else if (message == Message.Play && !Host) Begin();
+            else if ((message == Message.Play || message == Message.Drop) && !Host) Begin(message == Message.Drop);
             else if (message == Message.Skip && !Host) End("the host is busy");
         }
 
@@ -94,11 +97,12 @@ namespace GoatOverIP.Plugin.Runtime
         {
             if (!_expected) return;
             Hide();
+            if (!Host) Hold();
             float now = Time.unscaledTime;
             // One scene can follow another a moment later, as in a new cult. Only a calm second counts.
             if (Local == null || !IsQuiet()) _freeSince = float.PositiveInfinity;
             else if (float.IsPositiveInfinity(_freeSince)) _freeSince = now;
-            bool settled = now - _freeSince > SettledFor;
+            bool settled = now - _freeSince > (EncounterSyncService.InDungeon ? SettledInRun : SettledFor);
             if (Host)
             {
                 if (!_ready)
@@ -106,10 +110,12 @@ namespace GoatOverIP.Plugin.Runtime
                     // Still loading. Nobody stays invisible because a message never came.
                     if (now - _since > LoadingPatience) End("the guest never got ready");
                 }
-                else if (settled && Goat != null && Goat.gameObject.activeInHierarchy)
+                else if (Goat != null && Goat.gameObject.activeInHierarchy && (settled || IsFighting() && IsUndisturbed()))
                 {
-                    Send(Message.Play);
-                    Begin();
+                    // Nobody has time for a scene in a fight, and it may last. Then the Goat comes down by itself while the Lamb fights on.
+                    bool drop = !settled;
+                    Send(drop ? Message.Drop : Message.Play);
+                    Begin(drop);
                 }
                 else if (now - _since > HostPatience)
                 {
@@ -150,7 +156,34 @@ namespace GoatOverIP.Plugin.Runtime
             _send(w.ToArray(), DeliveryMode.ReliableOrdered);
         }
 
-        private bool IsQuiet() => !_runtime.NativeSequencePlaying && !MMTransition.IsPlaying && _runtime.FollowerSync.PlayerFree() && !IsFighting();
+        private bool IsUndisturbed() => !_runtime.NativeSequencePlaying && !MMTransition.IsPlaying && global::Lamb.UI.UIMenuBase.ActiveMenus.Count == 0 &&
+            (Host || !EncounterSyncService.InDungeon || _runtime.DoorSync.IsSettled);
+
+        private bool IsQuiet() => IsUndisturbed() && (Host ? _runtime.FollowerSync.PlayerFree() && !IsFighting() : _held || _runtime.FollowerSync.PlayerFree());
+
+        private void Hold()
+        {
+            PlayerFarming own = Local;
+            if (own == null || own.state == null || MMTransition.IsPlaying) return;
+            if (!own.health.untouchable) own.health.untouchable = _shielded = true;
+            // Scenes and menus have a hold of their own.
+            if (own.state.CURRENT_STATE != StateMachine.State.Idle && own.state.CURRENT_STATE != StateMachine.State.Moving) return;
+            own.state.CURRENT_STATE = StateMachine.State.InActive;
+            own.playerController.speed = 0f;
+            own.unitObject.vx = own.unitObject.vy = 0f;
+            _held = true;
+        }
+
+        private void Release()
+        {
+            PlayerFarming own = Local;
+            if (own != null && own.state != null)
+            {
+                if (_held && own.state.CURRENT_STATE == StateMachine.State.InActive && !_runtime.NativeSequencePlaying) own.state.CURRENT_STATE = StateMachine.State.Idle;
+                if (_shielded) own.health.untouchable = false;
+            }
+            _held = _shielded = false;
+        }
 
         private static bool IsFighting() => Health.team2.Exists(h => h != null && h.HP > 0f && h.gameObject.activeInHierarchy && h.GetComponent<UnitObject>() != null);
 
@@ -189,40 +222,48 @@ namespace GoatOverIP.Plugin.Runtime
         {
             _expected = false;
             Reveal();
+            Release();
             _log.Info($"[ARRIVAL] The Goat simply appears: {why}.");
         }
 
-        private void Begin()
+        private void Begin(bool drop)
         {
             _expected = false;
-            _show = _runtime.StartCoroutine(Show());
+            _show = _runtime.StartCoroutine(Show(drop));
         }
 
-        private IEnumerator Show()
+        // Dropping in leaves out what the Lamb does.
+        private IEnumerator Show(bool drop)
         {
             PlayerFarming lamb = Lamb, goat = Goat, own = Local;
-            bool finished = false;
+            bool finished = false, acts = !drop || !Host;
             if (lamb != null && goat != null && own != null)
             {
-                _log.Info("[ARRIVAL] The Lamb summons the Goat.");
-                own.state.CURRENT_STATE = StateMachine.State.CustomAnimation;
+                _log.Info(drop ? "[ARRIVAL] The Goat drops into the fight." : "[ARRIVAL] The Lamb summons the Goat.");
+                if (acts) own.state.CURRENT_STATE = StateMachine.State.CustomAnimation;
                 // Whoever walked off unseen while the host was busy still lands beside the Lamb.
                 if (!Host && Vector2.Distance(goat.transform.position, lamb.transform.position) > Near)
                     goat.transform.position = lamb.transform.position + new Vector3(Beside, 0f, 0f);
-                GameManager.GetInstance().CameraSetTargetZoom(6f);
+                if (!drop) GameManager.GetInstance().CameraSetTargetZoom(6f);
                 Play("event:/Stings/goat_spawn");
-                if (Host)
+                if (Host && !drop)
                 {
                     lamb.StopRidingOnAnimal();
                     lamb.state.facingAngle = Utils.GetAngle(lamb.transform.position, goat.transform.position);
                     lamb.CustomAnimation("spawn-goat", Loop: false);
                 }
-                float start = Time.time;
-                int step = 0;
-                while (own != null && lamb != null && goat != null && !Interrupted(own))
+                float start = Time.time - (drop ? 1.37f : 0f);
+                int step = drop ? 1 : 0;
+                while (own != null && lamb != null && goat != null && !Interrupted(own, drop, acts))
                 {
                     float at = Time.time - start;
                     if (step < 3) Hide();
+                    if (!Host && own.state.CURRENT_STATE != StateMachine.State.CustomAnimation)
+                    {
+                        // The room has just been entered, and native hands the controls back to everybody.
+                        own.state.CURRENT_STATE = StateMachine.State.CustomAnimation;
+                        if (step >= 3) goat.CustomAnimation("respawn-fast-goat", Loop: false);
+                    }
                     if (step == 0 && at >= 0.5f)
                     {
                         step++;
@@ -257,7 +298,7 @@ namespace GoatOverIP.Plugin.Runtime
                         Reveal();
                     }
                     // Native ends it at 3.9 seconds, finished or not, with the camera on its way elsewhere. Here everybody is looking.
-                    else if (step == 4 && at >= 3.9f && (at >= LongestShow || HasPlayed(own)))
+                    else if (step == 4 && (!acts || at >= 3.9f && (at >= LongestShow || HasPlayed(own))))
                     {
                         finished = true;
                         break;
@@ -266,16 +307,18 @@ namespace GoatOverIP.Plugin.Runtime
                 }
             }
 
+            string why = finished || own == null ? "somebody is gone" : $"{own.state.CURRENT_STATE}, dark {MMTransition.IsPlaying}, scene {_runtime.NativeSequencePlaying}, menus {(global::Lamb.UI.UIMenuBase.ActiveMenus.Count)}, fight {IsFighting()}";
             Reveal();
             _show = null;
             // Whatever interrupted it owns the player and the camera now.
-            if (own != null && own.state.CURRENT_STATE == StateMachine.State.CustomAnimation && !Interrupted(own))
+            if (acts && own != null && own.state.CURRENT_STATE == StateMachine.State.CustomAnimation && !Interrupted(own, drop, acts))
             {
                 own.state.CURRENT_STATE = StateMachine.State.Idle;
-                GameManager.GetInstance().CameraResetTargetZoom();
+                if (!drop) GameManager.GetInstance().CameraResetTargetZoom();
             }
+            Release();
             if (finished) Shown++;
-            _log.Info(finished ? "[ARRIVAL] The Goat has arrived." : "[ARRIVAL] The Goat has arrived, cut short.");
+            _log.Info(finished ? "[ARRIVAL] The Goat has arrived." : $"[ARRIVAL] The Goat has arrived, cut short: {why}.");
         }
 
         private static bool HasPlayed(PlayerFarming own)
@@ -284,8 +327,14 @@ namespace GoatOverIP.Plugin.Runtime
             return track == null || track.Loop || track.IsComplete;
         }
 
-        private bool Interrupted(PlayerFarming own) => own.state.CURRENT_STATE != StateMachine.State.CustomAnimation || MMTransition.IsPlaying ||
-            LetterBox.IsPlaying || _runtime.NativeSequencePlaying || global::Lamb.UI.UIMenuBase.ActiveMenus.Count > 0 || IsFighting();
+        private bool Interrupted(PlayerFarming own, bool drop, bool acts) =>
+            acts && (!Host ? !IsHeld(own.state.CURRENT_STATE) : own.state.CURRENT_STATE != StateMachine.State.CustomAnimation) ||
+            MMTransition.IsPlaying || _runtime.NativeSequencePlaying || !drop && (global::Lamb.UI.UIMenuBase.ActiveMenus.Count > 0 ||
+            // A room that has only just loaded for the guest may still hold enemies beaten long ago.
+            Host && IsFighting());
+
+        private static bool IsHeld(StateMachine.State state) => state == StateMachine.State.CustomAnimation || state == StateMachine.State.Idle || state == StateMachine.State.Moving ||
+            state == StateMachine.State.InActive;
 
         private static void Play(string sound) => AudioManager.Instance.PlayOneShot(sound);
     }

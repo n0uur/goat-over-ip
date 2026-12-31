@@ -271,7 +271,7 @@ namespace GoatOverIP.Plugin.Runtime
 
         // ---------------- ROOMS ----------------
 
-        private static bool TryGetScope(out EncounterScope scope)
+        internal static bool TryGetScope(out EncounterScope scope)
         {
             scope = default;
             if (!InDungeon) return false;
@@ -319,6 +319,7 @@ namespace GoatOverIP.Plugin.Runtime
             _corpses.Clear();
             _corpseHealth.Clear();
             _ledger.Clear();
+            _late.Clear();
             _rounds.Clear();
             _strays.Clear();
             _awaited.Clear();
@@ -615,6 +616,7 @@ namespace GoatOverIP.Plugin.Runtime
             if (_lastRound.HasValue) SendRound(_lastRound.Value);
             _mirror.Open = true;
             _mirror.ResendAll();
+            _runtime.Broken.Tell(_scope);
             _log.Info($"[ENCOUNTER] Sent {_scratch.Count} enemies of {_scope}.");
         }
 
@@ -886,6 +888,7 @@ namespace GoatOverIP.Plugin.Runtime
             if (!_roomReady || !scope.Equals(_scope) || !_ledger.BeginRoster(scope.Key)) return;
 
             _mirror.Clear();
+            _late.Clear();
             var present = new HashSet<int>();
             foreach (EnemyArrival arrival in arrivals) present.Add(arrival.Descriptor.Id);
             foreach (int id in _ledger.Known())
@@ -930,8 +933,14 @@ namespace GoatOverIP.Plugin.Runtime
             foreach (int index in binding.Missing)
             {
                 Health created = Create(missing[index].Descriptor);
-                if (created != null) Attach(created, missing[index]);
-                else _log.Warn($"[ENCOUNTER] Could not create '{missing[index].Descriptor.Name}'.");
+                if (created != null)
+                {
+                    Attach(created, missing[index]);
+                    continue;
+                }
+                // Somebody who joins in the middle of a fight hears of the enemies before this room has loaded its own.
+                _ledger.Forget(missing[index].Descriptor.Id);
+                _late.Add(missing[index]);
             }
             if (complete)
                 foreach (int index in binding.Extra)
@@ -1185,6 +1194,30 @@ namespace GoatOverIP.Plugin.Runtime
             }
         }
 
+        private const float LatePatience = 15f;
+        private readonly List<EnemyArrival> _late = new List<EnemyArrival>();
+        private float _lateSince, _nextLate;
+
+        private void BindLate()
+        {
+            if (_late.Count == 0)
+            {
+                _lateSince = Time.unscaledTime;
+                return;
+            }
+            if (Time.unscaledTime < _nextLate) return;
+            _nextLate = Time.unscaledTime + 0.25f;
+            var again = new List<EnemyArrival>(_late);
+            _late.Clear();
+            if (Time.unscaledTime - _lateSince > LatePatience)
+            {
+                foreach (EnemyArrival arrival in again) _log.Warn($"[ENCOUNTER] Could not create '{arrival.Descriptor.Name}'.");
+                return;
+            }
+            Bind(again, complete: false);
+            if (_late.Count < again.Count) _log.Info($"[ENCOUNTER] {again.Count - _late.Count} enemies came late, {_late.Count} still to come.");
+        }
+
         private void ClientTick()
         {
             if (!_ledger.HasRoster && Time.unscaledTime >= _nextRequest && !MMTransition.IsPlaying)
@@ -1195,6 +1228,7 @@ namespace GoatOverIP.Plugin.Runtime
                 Send(w);
             }
             _mirror.ClientTick();
+            BindLate();
             if (!_ledger.HasRoster || Time.unscaledTime < _nextSweep) return;
             _nextSweep = Time.unscaledTime + 0.5f;
             ClearStuckCorpses();

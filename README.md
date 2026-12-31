@@ -87,7 +87,6 @@ Because this is an early alpha, here's an honest breakdown of what we've actuall
 - Static room traps and companion/helper creatures simulate locally on each PC and can drift slightly.
 - A few visual-only effects only show up for the player who triggered them (ceremony particles, thrown heavy weapons, some relic effects, boss camera zooms).
 - Joining mid-fight won't show enemy projectiles that were already mid-air.
-- When the host is away from camp, followers walk to jobs on the guest's screen without playing their work animation.
 - When the host runs a ceremony solo, the cult clock pauses for both players.
 - Stacking two floor paths on the same tile isn't refunded, and two players cleaning the exact same weed/poop on the same frame can both receive the drop.
 - Disconnecting mid-purchase can lose that single item.

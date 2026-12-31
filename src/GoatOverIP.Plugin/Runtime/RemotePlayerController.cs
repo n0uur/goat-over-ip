@@ -430,7 +430,7 @@ namespace GoatOverIP.Plugin.Runtime
                 bool again = !state.SpineLoop && state.SpinePlay != _shownPlay;
                 _shownPlay = state.SpinePlay;
                 if (scripted) _lastAppliedAnim = RemotePlayer.Spine.AnimationState?.GetCurrent(0)?.Animation?.Name ?? string.Empty;
-                else if (!string.IsNullOrEmpty(state.SpineAnim) && (again || state.SpineAnim != _lastAppliedAnim))
+                else if (!string.IsNullOrEmpty(state.SpineAnim) && (again || state.SpineAnim != _lastAppliedAnim || state.SpineLoop && IsElsewhere(state.SpineAnim)))
                 {
                     try
                     {
@@ -452,6 +452,13 @@ namespace GoatOverIP.Plugin.Runtime
         }
 
         private const float JustBegun = 0.2f;
+
+        // The native animator answers a new state a moment later, with what it thinks belongs to it.
+        private bool IsElsewhere(string name)
+        {
+            TrackEntry current = RemotePlayer.Spine.AnimationState?.GetCurrent(0);
+            return current?.Animation != null && current.Loop && current.Animation.Name != name && current.TrackTime > JustBegun;
+        }
 
         private void CountPlays()
         {
@@ -491,6 +498,16 @@ namespace GoatOverIP.Plugin.Runtime
             else if (_aim == 2) RemotePlayer.ShowHeavyAttackProjectileChargeBars();
             else RemotePlayer.ShowWeaponChargeBars();
             Arrows(RemotePlayer, _aim)[0].SetAimingRecticuleScaleAndRotation(new Vector3(state.AimScaleX, state.AimScaleY, 1f), new Vector3(0f, 0f, state.AimAngle));
+        }
+
+        /// <summary>At once, when they are in this place already.</summary>
+        internal void PutWhereTheyAre(PlayerFarming avatar)
+        {
+            // Not what was applied last: that stops while the screen is dark.
+            if (!(_session.GetPrimaryRemote() is RemotePlayerInfo info) || !info.HasState || info.LastState.Location != (int)PlayerFarming.Location) return;
+            _targetPos = new Vector3(info.LastState.PosX, info.LastState.PosY, info.LastState.PosZ);
+            _hasTargetPos = true;
+            avatar.transform.position = _targetPos;
         }
 
         private void DriveRemoteAvatar(float deltaTime)

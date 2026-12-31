@@ -317,7 +317,7 @@ namespace GoatOverIP.Plugin.Runtime
             if (!_checkControl) return;
             PlayerFarming local = _runtime.RemotePlayers.LocalPlayer;
             StateMachine.State state = local != null && local.state != null ? local.state.CURRENT_STATE : StateMachine.State.InActive;
-            bool stuck = local != null && state == StateMachine.State.InActive && !_shared && !IsPlaying && !InStage &&
+            bool stuck = local != null && state == StateMachine.State.InActive && !_runtime.Arrival.Holds && !_shared && !IsPlaying && !InStage &&
                 !LetterBox.IsPlaying && !MMConversation.isPlaying && !MMTransition.IsPlaying && !PersonalUiOpen &&
                 !local.GoToAndStopping && Time.timeScale > 0f;
             if (!stuck)
@@ -940,7 +940,8 @@ namespace GoatOverIP.Plugin.Runtime
                 DropMirror();
             }
             string owner = CallerName();
-            _stageEligible = CutscenePolicy.IsShared(owner, AtHome) || (_ownStage && _stageEligible) || (owner == nameof(PlayerController) && IsLastDeath);
+            _stageEligible = !HubArrival.IsWalkIn(owner) &&
+                (CutscenePolicy.IsShared(owner, AtHome) || (_ownStage && _stageEligible) || (owner == nameof(PlayerController) && IsLastDeath));
             _stageLetterbox = letterbox;
             _freeSince = Now;
             if (!_stageEligible || _ownStage || !PartnerHere) return;

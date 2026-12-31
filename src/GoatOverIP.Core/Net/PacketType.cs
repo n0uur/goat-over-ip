@@ -44,6 +44,7 @@ namespace GoatOverIP.Core.Net
         WarpToPartnerRequest = 71,
 
         ToastMessage = 80,
+        CultNote = 81,
         Ping = 90,
         Pong = 91,
 

@@ -49,8 +49,53 @@ namespace GoatOverIP.Plugin.Runtime
             return Poses.TryGetValue(task.GetType(), out string pose) ? pose : null;
         }
 
-        /// <summary>They lie or stand in it, not beside it.</summary>
-        internal static bool IsInside(FollowerTask task) => task is FollowerTask_Sleep || task is FollowerTask_SleepBedRest || task is FollowerTask_Imprisoned;
+        /// <summary>Where the game has a follower stand for this job. The guest's tasks are only pictures of the host's and cannot be asked.</summary>
+        internal static Vector3 Spot(Follower body, FollowerTask task, StructureBrain work)
+        {
+            Vector3 middle = work.Data.Position;
+            int id = work.Data.ID;
+            FollowerInfo info = body.Brain._directInfoAccess;
+            float side = info.ID % 2 == 0 ? 1f : -1f;
+            Transform mark = null;
+            switch (task)
+            {
+                case FollowerTask_ResourceStation _:
+                    mark = LumberjackStation.LumberjackStations.Find(one => one != null && one.Structure?.Structure_Info?.ID == id)?.FollowerPosition?.transform;
+                    break;
+                case FollowerTask_Refinery _:
+                    mark = Interaction_Refinery.Refineries.Find(one => one != null && one.Structure?.Structure_Info?.ID == id)?.FollowerPosition?.transform;
+                    break;
+                case FollowerTask_Cook _:
+                    mark = Interaction_FollowerKitchen.FollowerKitchens.Find(one => one != null && one.StructureInfo?.ID == id)?.CookPosition?.transform;
+                    break;
+                case FollowerTask_Brew _:
+                    mark = Interaction_Pub.Pubs.Find(one => one != null && one.Structure?.Structure_Info?.ID == id)?.FollowerPosiiton?.transform;
+                    break;
+                case FollowerTask_Imprisoned _:
+                    mark = Prison.Prisons.Find(one => one != null && one.StructureInfo?.ID == id)?.PrisonerLocation;
+                    break;
+                case FollowerTask_Sleep _:
+                case FollowerTask_SleepBedRest _:
+                    Dwelling home = Dwelling.GetDwellingByID(id);
+                    return home != null && home.Positions.Count > 0 ? home.GetDwellingSlotPosition(info.DwellingSlot) : middle;
+                case FollowerTask_ChopTrees _:
+                    return middle + new Vector3(side, 0f, -0.5f);
+                case FollowerTask_Forage _:
+                    return middle + new Vector3(0.4f * side, -0.2f);
+                case FollowerTask_ClearWeeds _:
+                case FollowerTask_CleanWaste _:
+                    return middle + new Vector3(-0.2f, 0f);
+                case FollowerTask_Farm _:
+                    return work is Structures_FarmerPlot ? middle + new Vector3(-Farm.FarmTileSize, 0f) : middle;
+                case FollowerTask_Janitor _:
+                case FollowerTask_EatMeal _:
+                    return middle;
+            }
+            if (mark != null) return mark.position;
+            // Several at the same thing do not stand inside each other.
+            float angle = info.ID * 2.4f;
+            return middle + new Vector3(Mathf.Cos(angle), Mathf.Sin(angle)) * 0.75f;
+        }
 
         internal static void Begin(Follower body, string pose, Vector3 work)
         {

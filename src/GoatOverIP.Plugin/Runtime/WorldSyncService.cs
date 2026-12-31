@@ -257,11 +257,12 @@ namespace GoatOverIP.Plugin.Runtime
             if (UpgradeSystem.DisciplePoints != points) UpgradeSystem.DisciplePoints = points;
             if (!full) return;
             Inventory.items.Clear();
-            Inventory.itemsDungeon.Clear();
+            if (!Plugin.Runtime.StorySync.CountsBag) Inventory.itemsDungeon.Clear();
         }
 
         private static void ApplyInventoryRow(InventoryRow row)
         {
+            if (row.Dungeon && Plugin.Runtime.StorySync.CountsBag) return;
             var list = row.Dungeon ? Inventory.itemsDungeon : Inventory.items;
             var item = row.Dungeon ? Inventory.GetDungeonItemByType(row.Type) : Inventory.GetItemByType(row.Type);
             if (row.Quantity <= 0)
@@ -379,7 +380,10 @@ namespace GoatOverIP.Plugin.Runtime
                 float left = Vector2.Distance(f.transform.position, errand.Place), since = Time.time - errand.SetOff;
                 if (left < 1f || left < NearEnough && since > WalkBegins)
                 {
-                    if (pose != null) WorkPose.Begin(f, pose, errand.Work);
+                    if (pose == null) return;
+                    WorkPose.Begin(f, pose, errand.Work);
+                    // The path ends beside it when something is in the way.
+                    _remoteFollowerTargets[entry.FollowerId] = errand.Place;
                 }
                 else if (since > WalkAgain)
                 {
@@ -395,10 +399,8 @@ namespace GoatOverIP.Plugin.Runtime
             // Not here yet, or nowhere in particular: the first is asked again with the next batch.
             if (entry.StructureId == 0 || !StructureBrain.TryFindBrainByID(in entry.StructureId, out StructureBrain brain)) return;
             errand.Structure = entry.StructureId;
-            errand.Work = errand.Place = brain.Data.Position;
-            // Followers sharing a building do not stand inside each other.
-            float angle = entry.FollowerId * 2.4f;
-            if (!WorkPose.IsInside(task)) errand.Place += new Vector3(Mathf.Cos(angle), Mathf.Sin(angle)) * 0.75f;
+            errand.Work = brain.Data.Position;
+            errand.Place = WorkPose.Spot(f, task, brain);
             f.GoTo(errand.Place, null);
         }
 

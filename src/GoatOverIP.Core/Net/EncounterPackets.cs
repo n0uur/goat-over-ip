@@ -23,6 +23,7 @@ namespace GoatOverIP.Core.Net
         FleeceBonus = 14,
         DeathMusic = 15,
         StompHead = 16,
+        BrokenProps = 17,
 
         // Client to host.
         RoomReady = 30,
