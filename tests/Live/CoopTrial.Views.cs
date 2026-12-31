@@ -19,9 +19,17 @@ internal sealed class TrapStandIn : MonoBehaviour
     {
         DontDestroyOnLoad(gameObject);
         RoomLockController.OnRoomCleared += Off;
+        Interaction_Chest.OnChestRevealed = (Interaction_Chest.ChestEvent)Delegate.Combine(Interaction_Chest.OnChestRevealed, new Interaction_Chest.ChestEvent(Leave));
     }
-    private void OnDestroy() => RoomLockController.OnRoomCleared -= Off;
+    private void OnDestroy()
+    {
+        RoomLockController.OnRoomCleared -= Off;
+        Interaction_Chest.OnChestRevealed = (Interaction_Chest.ChestEvent)Delegate.Remove(Interaction_Chest.OnChestRevealed, new Interaction_Chest.ChestEvent(Leave));
+    }
     private void Off() => Heard++;
+    // The head that drops on players waits for this instead.
+    internal int Left;
+    private void Leave() => Left++;
 }
 
 // What one player does and the other should see. GOIP_COOP_ONLY=views at home and at the shore, GOIP_COOP_ONLY=arms in a dungeon.
@@ -376,8 +384,8 @@ public sealed partial class CoopTrial
         yield return Rejoin();
         if (!_host)
         {
-            MP.Log.Info($"[trial] the trap was switched off {trap.Heard} times");
-            if (trap.Heard == 0) throw new Exception("Traps stay on for somebody who comes later");
+            MP.Log.Info($"[trial] the trap was switched off {trap.Heard} times and left {trap.Left} times");
+            if (trap.Heard == 0 || trap.Left == 0) throw new Exception("Traps stay on for somebody who comes later");
             Destroy(trap.gameObject);
         }
         yield return new WaitForSecondsRealtime(3f);

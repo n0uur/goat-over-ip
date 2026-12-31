@@ -316,22 +316,31 @@ namespace GoatOverIP.Plugin.Runtime
         // Rooms whose end this machine has seen or caught up with.
         private readonly HashSet<BiomeRoom> _clearedHere = new HashSet<BiomeRoom>();
 
-        // Traps switch themselves off when their room is announced as cleared, which somebody who joins later has missed. Only they are
-        // told: objectives, relics and rewards belong to the players who were there.
+        // Traps switch themselves off when their room is announced as cleared, and the golden head that drops on players leaves when the
+        // chest appears. Somebody who joins later has missed both. Only they are told: objectives, relics and rewards belong to the
+        // players who were there.
         private void QuietRoom()
         {
-            int told = 0;
-            if (AccessTools.Field(typeof(RoomLockController), nameof(RoomLockController.OnRoomCleared)).GetValue(null) is Delegate cleared)
-                foreach (Delegate listener in cleared.GetInvocationList())
-                {
-                    if (!(listener.Target is MonoBehaviour item) || item == null || !item.isActiveAndEnabled) continue;
-                    string kind = item.GetType().Name;
-                    if (!kind.StartsWith("Trap", StringComparison.Ordinal) && !kind.StartsWith("Hazard", StringComparison.Ordinal) && kind != nameof(FleshRockChild)) continue;
-                    try { listener.DynamicInvoke(); }
-                    catch (Exception e) { _log.Warn($"[Doors] {kind} did not switch off: {e.InnerException?.Message ?? e.Message}"); }
-                    told++;
-                }
+            int told = Tell(typeof(RoomLockController), nameof(RoomLockController.OnRoomCleared)) +
+                Tell(typeof(Interaction_Chest), nameof(Interaction_Chest.OnChestRevealed));
             _log.Info($"[Doors] The room was cleared before this player came; {told} traps switched off.");
+        }
+
+        private static bool IsTrap(string kind) => kind.StartsWith("Trap", StringComparison.Ordinal) || kind.StartsWith("Hazard", StringComparison.Ordinal) ||
+            kind == nameof(FleshRockChild) || kind == nameof(EnemyDropper);
+
+        private int Tell(Type owner, string news)
+        {
+            int told = 0;
+            if (!(AccessTools.Field(owner, news).GetValue(null) is Delegate listeners)) return 0;
+            foreach (Delegate listener in listeners.GetInvocationList())
+            {
+                if (!(listener.Target is MonoBehaviour item) || item == null || !item.isActiveAndEnabled || !IsTrap(item.GetType().Name)) continue;
+                try { listener.DynamicInvoke(); }
+                catch (Exception e) { _log.Warn($"[Doors] {item.GetType().Name} did not switch off: {e.InnerException?.Message ?? e.Message}"); }
+                told++;
+            }
+            return told;
         }
 
         private void AcknowledgeRoom()
