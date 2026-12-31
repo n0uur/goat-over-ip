@@ -78,8 +78,47 @@ public sealed partial class CoopTrial
         Closings.Clear();
     }
 
+    // Where each faith bar that popped up on this screen ends.
+    private static readonly List<float> Faiths = new List<float>();
+    private static void NoteFaith(float faithAmount)
+    {
+        Faiths.Add(CultFaithManager.CurrentFaith + faithAmount);
+        MP.Log.Info($"[trial] faith bar: {CultFaithManager.CurrentFaith:F1}, {faithAmount:F1} to {Faiths[Faiths.Count - 1]:F1}");
+    }
+
+    private IEnumerator SameFaith(string key)
+    {
+        yield return new WaitForSecondsRealtime(1f);
+        Mark("faith-" + key, $"{Faiths.Count} {(Faiths.Count == 0 ? 0f : Faiths[Faiths.Count - 1]).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)}");
+        yield return new WaitUntil(() => Partner("faith-" + key));
+        string[] there = ReadPartner("faith-" + key).Split(' ');
+        float last = float.Parse(there[1], System.Globalization.CultureInfo.InvariantCulture);
+        MP.Log.Info($"[trial] {key}: {Faiths.Count} faith bars here, {there[0]} there");
+        if (Faiths.Count == 0 || there[0] != Faiths.Count.ToString() || Mathf.Abs(last - Faiths[Faiths.Count - 1]) > 0.2f)
+            throw new System.Exception($"Faith bars after {key}: {Faiths.Count} here to {Faiths.LastOrDefault():F1}, {there[0]} there to {last:F1}");
+        Faiths.Clear();
+    }
+
+    private IEnumerator ShootFaith(string key)
+    {
+        yield return new WaitUntil(() => Faiths.Count > 0);
+        yield return new WaitForSecondsRealtime(0.45f);
+        ScreenCapture.CaptureScreenshot(FileName(_role, $"faith-{key}.png"));
+    }
+
+    private static bool BookLies => Interaction_TempleAltar.Instance.spriteRenderer.sprite != Interaction_TempleAltar.Instance.AltarNoBook;
+
+    private IEnumerator SameBook(string key, bool lies)
+    {
+        MP.Log.Info($"[trial] {key}: the book {(lies ? "lies there" : "is gone")}");
+        Mark("book-" + key, lies.ToString());
+        yield return new WaitUntil(() => Partner("book-" + key));
+        if (ReadPartner("book-" + key) != lies.ToString()) throw new System.Exception($"{key}: the book lies there: {lies} here, {ReadPartner("book-" + key)} there");
+    }
+
     private IEnumerator Ceremonies()
     {
+        new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(FaithBarFake), nameof(FaithBarFake.Play)), new HarmonyMethod(typeof(CoopTrial), nameof(NoteFaith)));
         new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(UIMenuBase), nameof(UIMenuBase.Hide)), new HarmonyMethod(typeof(CoopTrial), nameof(NoteClosing)));
         MP.Log.Info($"[trial] center={ChurchFollowerManager.Instance.RitualCenterPosition.position:F1} door={ChurchFollowerManager.Instance.DoorPosition.position:F1}");
         StartCoroutine(WatchCongregation());
@@ -188,6 +227,7 @@ public sealed partial class CoopTrial
     // How many of the new decorations stand, each time one is added, and how long it takes from the first to the last.
     private readonly List<string> _decorated = new List<string>();
     private float _decorating;
+    private bool _bookDuring;
     private IEnumerator WatchDecorations(System.Func<bool> until)
     {
         _decorated.Clear();
@@ -205,6 +245,7 @@ public sealed partial class CoopTrial
                     _decorated.Add(standing);
                     _decorating = Time.realtimeSinceStartup - first;
                     MP.Log.Info($"[trial] decorations: {standing}");
+                    if (_decorated.Count == 6) _bookDuring = BookLies;
                     if (_decorated.Count == 3) ScreenCapture.CaptureScreenshot(FileName(_role, $"decorations-{parts.Count}.png"));
                 }
             }
@@ -230,6 +271,8 @@ public sealed partial class CoopTrial
         yield return Within(6f, () => menu.CanvasGroup != null && !menu.CanvasGroup.interactable, "The upgrade does not move to the middle");
         yield return new WaitForSecondsRealtime(1.6f);
         yield return HoldAccept(key, buys);
+        Faiths.Clear();
+        StartCoroutine(ShootFaith(key));
         Coroutine decorations = StartCoroutine(WatchDecorations(() => false));
         yield return LeavesOnce(key, typeof(UICultUpgradesMenuController));
         // The scene, and then the altar opens this menu by itself.
@@ -250,8 +293,11 @@ public sealed partial class CoopTrial
         yield return new WaitUntil(() => Partner("sins-" + key));
         if (ReadPartner("sins-" + key) != lights) throw new System.Exception($"The bar of sins: {lights} here, {ReadPartner("sins-" + key)} there");
         if (_bar.Count < 2) throw new System.Exception($"No icon lights up: {lights}");
+        yield return SameBook(key + "-during", _bookDuring);
+        yield return SameFaith(key);
         if (buys) again.OnCancelButtonInput();
         yield return Leave("the temple", buys);
+        yield return SameBook(key + "-after", BookLies);
     }
 
     private static bool Lit(object item, string name) => AccessTools.Field(item.GetType(), name).GetValue(item) is Component part && part != null && part.gameObject.activeSelf && (!(part is Behaviour one) || one.enabled);
@@ -648,6 +694,9 @@ public sealed partial class CoopTrial
         }
         yield return Within(20f, () => menu == null || !menu.gameObject.activeInHierarchy, $"{key} stays on this screen");
         yield return Leave(key, opens);
+        yield return SameBook(key, BookLies);
+        if (kind == typeof(UIUpgradePlayerTreeMenuController)) yield return SameFaith(key);
+        Faiths.Clear();
         if (kind == typeof(UIUpgradePlayerTreeMenuController) && !_host)
         {
             orbs = MP.Runtime.SplitLocationSync.Shown.Orbs - orbs;
