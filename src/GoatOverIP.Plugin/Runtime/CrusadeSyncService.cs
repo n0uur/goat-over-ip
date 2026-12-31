@@ -27,7 +27,8 @@ namespace GoatOverIP.Plugin.Runtime
         private int? _pendingSeed;
         private FollowerLocation _seedLocation;
         private int _seedFloor;
-        private int _lastRemoteProposal;
+        // The partner's last wait that is over, whoever ended it. What was sent before that may still arrive.
+        private int _endedRemoteProposal;
         private PendingCrusadeProposal _expectedStart;
         private (CrusadeStartPacket Packet, float Expires)? _queuedStart;
         private CrusadeStartPacket? _applyingStart;
@@ -60,7 +61,7 @@ namespace GoatOverIP.Plugin.Runtime
             _dropInMap = null;
             _expectedStart = null;
             _queuedStart = null;
-            _lastRemoteProposal = 0;
+            _endedRemoteProposal = 0;
             _clientCommit = null;
             ClearRoomWait();
         }
@@ -84,7 +85,12 @@ namespace GoatOverIP.Plugin.Runtime
             }
             double now = Time.unscaledTime;
             PendingCrusadeProposal proposal = Coordinator.ActiveProposal;
-            if (proposal != null && !AtOrigin(proposal.SourceScene, proposal.SourceLocation)) Coordinator.ClearProposal();
+            if (IsMine(proposal))
+            {
+                if (!AtOrigin(proposal.SourceScene, proposal.SourceLocation)) RespondToActiveProposal(accepted: false);
+            }
+            // This player may be anywhere meanwhile. Only the one at the gate has to stay there.
+            else if (proposal != null && !PartnerAtOrigin(proposal.SourceScene, proposal.SourceLocation)) Coordinator.ClearProposal();
             TickGateWait();
             if (_expectedStart != null && (now >= _expectedStart.ExpiresAtSeconds ||
                 !AtOrigin(_expectedStart.SourceScene, _expectedStart.SourceLocation))) _expectedStart = null;
@@ -125,7 +131,8 @@ namespace GoatOverIP.Plugin.Runtime
 
         private const float WalkedAway = 3.2f;
         private Vector3 _gateTouched;
-        private bool _proposalSent;
+        private const float ProposalInterval = 2f;
+        private float _nextProposal;
 
         private bool IsMine(PendingCrusadeProposal proposal) => proposal != null && proposal.ProposerPlayerId == _session.LocalPlayerId;
 
@@ -140,8 +147,10 @@ namespace GoatOverIP.Plugin.Runtime
                 RespondToActiveProposal(accepted: false);
                 return;
             }
-            if (_proposalSent || !PartnerAtOrigin(proposal.SourceScene, proposal.SourceLocation)) return;
-            _proposalSent = true;
+            // Again and again: the partner may be loading, or have only just joined.
+            if (Time.unscaledTime < _nextProposal) return;
+            bool first = _nextProposal == 0f;
+            _nextProposal = Time.unscaledTime + ProposalInterval;
             _send(new CrusadeProposalPacket
             {
                 ProposalId = proposal.ProposalId,
@@ -153,7 +162,7 @@ namespace GoatOverIP.Plugin.Runtime
                 SourceLocation = proposal.SourceLocation,
                 GateKind = proposal.GateKind
             }.Serialize(), DeliveryMode.ReliableOrdered);
-            _log.Info($"[Doors] Waiting at native gate {proposal.SceneName}/{(FollowerLocation)proposal.Location}, proposal {proposal.ProposalId}.");
+            if (first) _log.Info($"[Doors] Waiting at native gate {proposal.SceneName}/{(FollowerLocation)proposal.Location}, proposal {proposal.ProposalId}.");
         }
 
         private static bool AtOrigin(string scene, int location) => SceneManager.GetActiveScene().name == scene && (int)PlayerFarming.Location == location;
@@ -187,7 +196,7 @@ namespace GoatOverIP.Plugin.Runtime
             proposal.SourceLocation = sourceLocation;
             proposal.GateKind = gate.Kind;
             _gateTouched = player.transform.position;
-            _proposalSent = false;
+            _nextProposal = 0f;
             TickGateWait();
             return false;
         }
@@ -197,14 +206,16 @@ namespace GoatOverIP.Plugin.Runtime
             CrusadeProposalPacket packet = CrusadeProposalPacket.Deserialize(reader);
             RemotePlayerInfo partner = _session.GetPrimaryRemote();
             if (!Coordinating || partner == null || partner.PeerId != peerId || packet.ProposerPlayerId != partner.PlayerId ||
-                packet.ProposalId <= _lastRemoteProposal || !AtOrigin(packet.SourceScene, packet.SourceLocation) ||
-                !PartnerAtOrigin(packet.SourceScene, packet.SourceLocation)) return;
-            _lastRemoteProposal = packet.ProposalId;
+                packet.ProposalId <= _endedRemoteProposal || !PartnerAtOrigin(packet.SourceScene, packet.SourceLocation)) return;
+            // Known already.
+            if (Coordinator.ActiveProposal is PendingCrusadeProposal known && !IsMine(known) && known.ProposalId == packet.ProposalId) return;
             // Both arrived at the same moment: the host's counts, and this player is already there.
             bool alreadyHere = Coordinator.ActiveProposal is PendingCrusadeProposal own && IsMine(own) && own.GateKind == packet.GateKind &&
                 own.Location == packet.Location && own.SceneName == packet.SceneName;
-            if (MMTransition.IsPlaying || (_session.IsHost && Coordinator.ActiveProposal != null) || _expectedStart != null ||
-                !Doors.TryFindGate(packet.GateKind, packet.Location, packet.SceneName, out NativeGate gate) || (_session.IsHost && !gate.CanEnter)) return;
+            if ((_session.IsHost && IsMine(Coordinator.ActiveProposal)) || _expectedStart != null) return;
+            // Somewhere else there is no gate to look at. It is checked again when somebody walks into it.
+            if (AtOrigin(packet.SourceScene, packet.SourceLocation) && !MMTransition.IsPlaying &&
+                (!Doors.TryFindGate(packet.GateKind, packet.Location, packet.SceneName, out NativeGate gate) || (_session.IsHost && !gate.CanEnter))) return;
 
             Coordinator.SetRemoteProposal(new PendingCrusadeProposal
             {
@@ -226,10 +237,11 @@ namespace GoatOverIP.Plugin.Runtime
             PendingCrusadeProposal proposal = Coordinator.ActiveProposal;
             if (proposal == null || (accepted && proposal.ProposerPlayerId == _session.LocalPlayerId)) return;
             Coordinator.ClearProposal();
-            if (Time.unscaledTime >= proposal.ExpiresAtSeconds || !AtOrigin(proposal.SourceScene, proposal.SourceLocation)) return;
+            if (!IsMine(proposal)) _endedRemoteProposal = Mathf.Max(_endedRemoteProposal, proposal.ProposalId);
+            if (accepted && (Time.unscaledTime >= proposal.ExpiresAtSeconds || !AtOrigin(proposal.SourceScene, proposal.SourceLocation))) return;
             SendProposalResponse(proposal, accepted);
-            if (!accepted) _showToast?.Invoke(proposal.ProposerPlayerId == _session.LocalPlayerId ? "You left the gate." : "You stay here, and so does your partner.");
-            else if (_session.IsHost) LaunchGate(proposal);
+            if (!accepted) return;
+            if (_session.IsHost) LaunchGate(proposal);
             else ExpectStart(proposal);
         }
 
@@ -249,14 +261,15 @@ namespace GoatOverIP.Plugin.Runtime
             if (!accepted && _expectedStart is PendingCrusadeProposal expected && expected.ProposerPlayerId == proposer && expected.ProposalId == id)
             {
                 _expectedStart = null;
-                _showToast?.Invoke("The crusade gate is no longer available.");
+                _showToast?.Invoke("The gate has closed.");
                 return;
             }
             if (proposal == null || proposal.ProposerPlayerId != proposer || Time.unscaledTime >= proposal.ExpiresAtSeconds ||
-                (accepted && proposer != _session.LocalPlayerId) || !AtOrigin(proposal.SourceScene, proposal.SourceLocation)) return;
+                (accepted && (proposer != _session.LocalPlayerId || !AtOrigin(proposal.SourceScene, proposal.SourceLocation)))) return;
+            if (!IsMine(proposal)) _endedRemoteProposal = Mathf.Max(_endedRemoteProposal, proposal.ProposalId);
             CrusadeProposalOutcome outcome = Coordinator.HandleProposalResponse(id, accepted);
             if (outcome == CrusadeProposalOutcome.Declined)
-                _showToast?.Invoke(proposer == partner.PlayerId ? "Your partner left the gate." : "Your partner does not want to go. Nobody leaves.");
+                _showToast?.Invoke(proposer == partner.PlayerId ? "Your partner left the gate." : "Your partner does not want to go.");
             else if (outcome == CrusadeProposalOutcome.Accepted)
             {
                 if (_session.IsHost) LaunchGate(proposal);
@@ -277,7 +290,7 @@ namespace GoatOverIP.Plugin.Runtime
                 !Doors.TryFindGate(proposal.GateKind, proposal.Location, proposal.SceneName, out NativeGate gate) || !gate.CanEnter)
             {
                 SendProposalResponse(proposal, false);
-                _showToast?.Invoke("The crusade gate is no longer available.");
+                _showToast?.Invoke("The gate has closed.");
                 _log.Info($"[Doors] Rejected gate start for stale or locked proposal {proposal.ProposalId}.");
                 return;
             }
@@ -659,7 +672,7 @@ namespace GoatOverIP.Plugin.Runtime
         private void ExplainStop(byte by)
         {
             if (!ActiveRoomWait.Active || by == _session.LocalPlayerId) return;
-            _showToast?.Invoke(by == ActiveRoomWait.PlayerId ? "Your partner left the door." : "Your partner does not want to go. Nobody leaves.");
+            _showToast?.Invoke(by == ActiveRoomWait.PlayerId ? "Your partner left the door." : "Your partner does not want to go.");
         }
 
         private void BroadcastWait(RoomVisit visit, RoomExit exit, bool active, byte player, string initiator)
