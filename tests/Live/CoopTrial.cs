@@ -7,6 +7,7 @@ using System.Linq;
 using BepInEx;
 using GoatOverIP.Core.Session;
 using GoatOverIP.Plugin.Runtime;
+using System.Reflection;
 using HarmonyLib;
 using Lamb.UI;
 using Lamb.UI.DeathScreen;
@@ -39,24 +40,80 @@ public sealed class CoopTrial : BaseUnityPlugin
             foreach (string method in new[] { "PrepareSeed", "SendStart" })
                 new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(CrusadeSyncService), method), new HarmonyMethod(typeof(CoopTrial), nameof(ReplaySeed)));
         MP.Runtime.StartCoroutine(IgnoreInput());
+        if (Speed > 1f)
+        {
+            // Fades run in real time.
+            foreach (var play in typeof(MMTransition).GetMethods().Where(m => m.Name == "Show" && m.GetParameters().Any(x => x.Name == "Duration")))
+                new Harmony("com.n0uur.goatoverip.trial").Patch(play, new HarmonyMethod(typeof(CoopTrial), nameof(FadeFast)));
+        }
         new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(RewiredGameplayInputSource), nameof(RewiredGameplayInputSource.GetAdvanceDialogueButtonDown)),
             postfix: new HarmonyMethod(typeof(CoopTrial), nameof(PressAdvance)));
+        new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(AccessTools.TypeByName("GoatOverIP.Plugin.Runtime.RoomLayout"), "SeedOf", new[] { typeof(Component) }),
+            postfix: new HarmonyMethod(typeof(CoopTrial), nameof(NoteDice)));
+        new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(TarotCards), nameof(TarotCards.DrawRandomCard)),
+            postfix: new HarmonyMethod(typeof(CoopTrial), nameof(NoteNoCard)));
+        // Shows two dozen relics one after the other, which takes half a minute.
+        new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(UIRelicMenuController), "DoUnlockAnimationMulti"), postfix: new HarmonyMethod(typeof(CoopTrial), nameof(SkipRelics)));
+        new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(SimpleSpineAnimator), nameof(SimpleSpineAnimator.Animate), new[] { typeof(string), typeof(int), typeof(bool) }), new HarmonyMethod(typeof(CoopTrial), nameof(NoteRise)));
+        var cards = new Harmony("com.n0uur.goatoverip.trial");
+        cards.Patch(AccessTools.Method(typeof(UnityEngine.Object), nameof(UnityEngine.Object.Destroy), new[] { typeof(UnityEngine.Object) }), new HarmonyMethod(typeof(CoopTrial), nameof(NoteCardGone)));
+        cards.Patch(AccessTools.Method(typeof(PickUp), nameof(PickUp.PickMeUp)), new HarmonyMethod(typeof(CoopTrial), nameof(NoteCardTaken)));
         MP.Runtime.StartCoroutine(Run());
     }
 
     // Reads through story dialogue met on the way, a press every two seconds, each player in turn.
     private static int _replay;
+    // Only the way in. Whoever joins again later gets the floor the host is on by then.
+    private static bool _replayed;
     private static void ReplaySeed(ref int seed)
     {
-        if (BiomeGenerator.Instance == null) seed = _replay;
+        if (!_replayed && BiomeGenerator.Instance == null) seed = _replay;
     }
+
+    // A card on the ground removes itself when its game finds nothing to draw.
+    private static void NoteNoCard(PlayerFarming playerFarming, TarotCards.TarotCard __result)
+    {
+        if (__result == null)
+            MP.Log.Info($"[trial] no card to draw: {PlayerFarming.playersCount} of {PlayerFarming.players.Count} players, for {playerFarming}, found {DataManager.Instance.PlayerFoundTrinkets.Count}, unused {TarotCards.GetUnusedFoundTrinkets(playerFarming, false).Count}");
+    }
+
+    private static void SkipRelics(UIRelicMenuController __instance, ref IEnumerator __result)
+    {
+        Traverse.Create(__instance).Field("_canvasGroup").Property("interactable").SetValue(true);
+        __result = Enumerable.Empty<object>().GetEnumerator();
+    }
+
+    // The Lamb rises from the circle when a crusade ends, not when a guest joins.
+    private static bool _rose;
+    private static void NoteRise(string Animation) => _rose |= Animation == "warp-in-up";
+
+    private static void NoteCardGone(object __0, MethodBase __originalMethod) => NoteGone(__0 as GameObject, __originalMethod);
+    private static void NoteCardTaken(PickUp __instance, MethodBase __originalMethod) => NoteGone(__instance.gameObject, __originalMethod);
+    private static void NoteGone(GameObject card, MethodBase by)
+    {
+        if (card == null || card.GetComponent<Interaction_TarotCard>() == null) return;
+        PickUp body = card.GetComponent<PickUp>();
+        MP.Log.Info($"[trial] card {card.name} at {card.transform.position} (local {card.transform.localPosition}) goes by {by.DeclaringType.Name}.{by.Name}, magnet={body?.MagnetToPlayer}/{body?.MagnetDistance} player={body?.Player} " +
+            $"dark={MMTransition.IsPlaying}: {string.Join(" < ", new System.Diagnostics.StackTrace().GetFrames().Skip(2).Take(9).Select(f => f.GetMethod()?.DeclaringType?.Name + "." + f.GetMethod()?.Name))}");
+    }
+
+    // Which dice each script of a room gets, to tell what differs when a room does.
+    private static readonly List<string> Dice = new List<string>();
+    private static void NoteDice(Component __0, int __result)
+    {
+        string path = __0.name;
+        for (Transform t = __0.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+        Dice.Add($"{__0.GetType().Name} {path} @{__0.transform.position:F2} = {__result} (room {BiomeGenerator.Instance.CurrentRoom?.Seed}, floor {BiomeGenerator.Instance.Seed})");
+    }
+
+    private static void FadeFast(ref float Duration) => Duration /= Speed;
 
     private static bool _reading;
     private static float _nextPress;
     private static void PressAdvance(ref bool __result)
     {
         if (!_reading || Time.unscaledTime < _nextPress) return;
-        _nextPress = Time.unscaledTime + (MP.Options.AutoRole == SessionRole.Host ? 2f : 2.7f);
+        _nextPress = Time.unscaledTime + (MP.Options.AutoRole == SessionRole.Host ? 2f : 2.7f) / (Speed * Speed);
         __result = true;
     }
 
@@ -68,6 +125,50 @@ public sealed class CoopTrial : BaseUnityPlugin
             if (ReInput.isReady) foreach (Controller controller in ReInput.controllers.Controllers) controller.enabled = false;
             yield return null;
         }
+    }
+
+    // GOIP_COOP_SPEED=2 runs animations, transitions and the pauses of this trial twice as fast. Network timing stays real.
+    private static readonly float Speed = float.TryParse(Environment.GetEnvironmentVariable("GOIP_COOP_SPEED"),
+        NumberStyles.Float, CultureInfo.InvariantCulture, out float speed) ? Mathf.Clamp(speed, 1f, 4f) : 1f;
+    // At normal speed, for whoever watches the windows.
+    private static bool _watchable;
+    private static WaitForSecondsRealtime Pause(float seconds) => new WaitForSecondsRealtime(seconds / Speed);
+    // The game keeps setting its normal speed. Slow motion and pauses are left alone.
+    private void LateUpdate()
+    {
+        LookAtTransition();
+        LookAtScene();
+        if (_watchable && Time.timeScale == Speed) Time.timeScale = 1f;
+        if (!_watchable && Speed > 1f && !string.IsNullOrEmpty(_role) && Time.timeScale == 1f) Time.timeScale = Speed;
+    }
+
+    // What is on the screen while a scene changes: a picture and every text with the object that shows it.
+    private float _transitionAt;
+    private int _pictures;
+    private void LookAtTransition()
+    {
+        if (string.IsNullOrEmpty(_role) || !MMTransition.IsPlaying) { _transitionAt = 0f; return; }
+        float was = _transitionAt;
+        _transitionAt += Time.unscaledDeltaTime;
+        if (_pictures >= 12 || !(was < 0.9f && _transitionAt >= 0.9f)) return;
+        string name = FileName(_role, "transition" + _pictures++);
+        ScreenCapture.CaptureScreenshot(name + ".png");
+        File.WriteAllLines(name + ".txt", UnityEngine.Object.FindObjectsOfType<TMPro.TMP_Text>().Where(t => t.isActiveAndEnabled && t.text.Length > 0)
+            .Select(t => $"{t.transform.position} '{t.text}' {string.Join("/", Enumerable.Reverse(t.GetComponentsInParent<Transform>()).Select(p => p.name))}")
+            .Concat(UnityEngine.Object.FindObjectsOfType<UnityEngine.UI.Text>().Where(t => t.isActiveAndEnabled && t.text.Length > 0)
+            .Select(t => $"{t.transform.position} '{t.text}' {string.Join("/", Enumerable.Reverse(t.GetComponentsInParent<Transform>()).Select(p => p.name))}")));
+    }
+
+    // One picture of every scene in the tour, from both sides.
+    private string _scene;
+    private float _sceneAt;
+    private void LookAtScene()
+    {
+        if (_scene == null) return;
+        _sceneAt = MP.Runtime.NativeSequencePlaying && !MMTransition.IsPlaying ? _sceneAt + Time.unscaledDeltaTime : 0f;
+        if (_sceneAt < 0.7f) return;
+        ScreenCapture.CaptureScreenshot(FileName(_role, _scene + ".png"));
+        _scene = null;
     }
 
     private string FileName(string role, string key) => Path.Combine(_dir, role + "." + key);
@@ -90,6 +191,20 @@ public sealed class CoopTrial : BaseUnityPlugin
         if (_lastStep <= 0f || _lastKey == "pass" || _lastKey == "error" || Time.realtimeSinceStartup - _lastStep < 75f) return;
         Mark("error", $"Nothing happened for 75 s after '{_lastKey}'. Local: {Describe(Local)}. Partner: {Describe(Remote)}.");
     }
+    // Some wait unseen above the room, or asleep, until a player comes close.
+    private static string DescribeAmbush(Health enemy)
+    {
+        var scuttler = enemy.GetComponent<EnemyScuttleSwiper>();
+        if (scuttler == null) return "";
+        Traverse t = Traverse.Create(scuttler);
+        string all = string.Join(" ", new[] { "StartHidden", "DetectPlayerWhileHidden", "HiddenRadius", "HiddenOffset", "HiddenOffsetIsGlobalPosition", "TargetObject", "isRevealed" }.Select(f => $"{f}={t.Field(f).GetValue()}"));
+        return $"[{all} seen={scuttler.Spine.GetComponent<MeshRenderer>().enabled} height={scuttler.Spine.transform.localPosition.z:F1} roomActive={GameManager.RoomActive}]";
+    }
+
+    private static string DescribeEnemies() => string.Join("; ", Health.team2.Where(h => h != null && h.GetComponent<UnitObject>() != null).Select(h =>
+        $"{h.name} hp={h.HP}/{h.totalHP} at {h.transform.position.x:F1},{h.transform.position.y:F1} enabled={h.enabled} active={h.gameObject.activeInHierarchy} invincible={h.invincible} untouchable={h.untouchable} " +
+        $"god={h.GodMode} immune={h.ImmuneToPlayer} state={h.state?.CURRENT_STATE} unit={h.GetComponent<UnitObject>().GetType().Name}/{h.GetComponent<UnitObject>().enabled} {DescribeAmbush(h)}")) +
+        $" | me {Local.transform.position.x:F1},{Local.transform.position.y:F1} {Local.state.CURRENT_STATE} time={Time.timeScale} frozen={Health.isGlobalTimeFreeze} doors={RoomLockController.DoorsOpen}";
     private static string Describe(PlayerFarming p) => p == null ? "none" : $"{p.state.CURRENT_STATE} hp={p.health.HP} down={p.IsKnockedOut}";
 
     private void Mark(string key, string value = "ok")
@@ -145,20 +260,90 @@ public sealed class CoopTrial : BaseUnityPlugin
         }
     }
 
+    // Each player opens the two cards once. The other sees them, asks for the second, and is free again afterwards.
+    private IEnumerator SharedChoices()
+    {
+        var sync = MP.Runtime.SharedChoice;
+        for (int turn = 0; turn < 2; turn++)
+        {
+            bool chooser = _host == (turn == 0);
+            TarotCards.TarotCard picked = null;
+            UITarotChoiceOverlayController overlay = null;
+            if (chooser)
+            {
+                overlay = MonoSingleton<UIManager>.Instance.ShowTarotChoice(
+                    new TarotCards.TarotCard(TarotCards.Card.Lovers1, 0), new TarotCards.TarotCard(TarotCards.Card.Hearts1, 0));
+                overlay.OnTarotCardSelected += card => picked = card;
+                yield return new WaitUntil(() => sync.Highlighted == 0);
+            }
+            else yield return new WaitUntil(() => sync.IsWatching && sync.Highlighted == 0 && Local.state.CURRENT_STATE == StateMachine.State.InActive);
+            Mark("cards" + turn, string.Join("|", UnityEngine.Object.FindObjectOfType<UITarotChoiceOverlayController>()
+                .GetComponentsInChildren<UITrinketCards>().Select(c => Field<TarotCards.TarotCard>(c, "_drawnCard").CardType.ToString())));
+            yield return new WaitUntil(() => Partner("cards" + turn));
+            if (ReadPartner("cards" + turn) != Read(FileName(_role, "cards" + turn))) throw new Exception("Different cards");
+            if (!chooser)
+            {
+                // Only the choosing player may take a card.
+                Button("_button1").onClick.Invoke();
+                yield return null;
+                if (!sync.IsWatching) throw new Exception("The watching player took a card");
+                sync.Ask(1);
+            }
+            yield return new WaitUntil(() => sync.Asked == 1);
+            if (chooser) MonoSingleton<src.UINavigator.UINavigatorNew>.Instance.NavigateToNew(Button("_button2"));
+            yield return new WaitUntil(() => sync.Highlighted == 1);
+            Mark("highlight" + turn);
+            yield return new WaitUntil(() => Partner("highlight" + turn));
+            if (chooser) Button("_button2").onClick.Invoke();
+            yield return new WaitUntil(() => UnityEngine.Object.FindObjectOfType<UITarotChoiceOverlayController>() == null);
+            yield return Pause(0.5f);
+            if (chooser && picked?.CardType != TarotCards.Card.Hearts1) throw new Exception("Wrong card taken");
+            if (sync.IsWatching || UIMenuBase.ActiveMenus.Count > 0 || Local.state.CURRENT_STATE == StateMachine.State.InActive)
+                throw new Exception($"Still held after the choice: {Local.state.CURRENT_STATE}");
+            Mark("chosen" + turn);
+            yield return new WaitUntil(() => Partner("chosen" + turn));
+        }
+
+        // The host looks at a weapon. The client sees its prompt, keeps moving freely, and it goes away again.
+        var podium = Interaction_WeaponSelectionPodium.Podiums.First(p => p != null && p.isActiveAndEnabled && p.TypeOfWeapon != EquipmentType.None && !p.GoatOnly);
+        if (_host) podium.IndicateHighlighted(Local);
+        else yield return new WaitUntil(() => sync.IsShowingPartnerLook && Local.state.CURRENT_STATE != StateMachine.State.InActive);
+        Mark("look");
+        yield return new WaitUntil(() => Partner("look"));
+        if (_host) podium.EndIndicateHighlighted(Local);
+        yield return new WaitUntil(() => !sync.IsShowingPartnerLook);
+        Mark("lookAway");
+        yield return new WaitUntil(() => Partner("lookAway"));
+    }
+
+    private static MMButton Button(string field) =>
+        Field<MMButton>(UnityEngine.Object.FindObjectOfType<UITarotChoiceOverlayController>(), field);
+
+    private static bool Only(string part) => Environment.GetEnvironmentVariable("GOIP_COOP_ONLY") == part;
+
     private IEnumerator Steps()
     {
-        yield return Base();
+        // The tour of the rooms and the crusade (GOIP_COOP_ONLY=crusade) need no cult, only two players standing in one.
+        if (!Only("rooms") && !Only("crusade")) yield return Base();
+        else yield return Meet();
+        MP.Log.Info($"[trial] window really at {Screen.mainWindowPosition}, {Screen.width}x{Screen.height}");
+        // GOIP_COOP_ONLY=join ends when the Goat has arrived, =cult when both are back from the Temple.
+        if (Only("join") || Only("cult"))
+        {
+            Mark("pass");
+            yield break;
+        }
         if (_host) MP.Runtime.CrusadeSync.HostLaunchAuthorizedCrusade(FollowerLocation.Dungeon1_1, "Dungeon1");
         yield return new WaitUntil(() => MP.Runtime.Session.Phase == ConnectionPhase.InGame && MP.Runtime.Session.HasRemotePlayers &&
             BiomeGenerator.Instance != null && BiomeGenerator.Instance.CurrentRoom != null && !MMTransition.IsPlaying && Local != null && Remote != null);
-        yield return new WaitForSecondsRealtime(2);
+        yield return Pause(2);
         if (!MP.Runtime.SaveSync.IsTemporaryCult) throw new Exception("Not an isolated test cult");
         var biome = BiomeGenerator.Instance;
         Mark("room", $"{biome.Seed}:{biome.CurrentX}:{biome.CurrentY}");
         yield return new WaitUntil(() => Partner("room"));
         Mark("start", $"{Local.state.CURRENT_STATE} scale={Time.timeScale} offers={Offers()} doors={Door.Doors.Count}");
         yield return new WaitUntil(() => MMRoomGeneration.GenerateRoom.Instance.GeneratedDecorations && !MMTransition.IsPlaying);
-        yield return new WaitForSecondsRealtime(2f);
+        yield return Pause(2f);
         yield return CompareLayout("layout");
         yield return Settled();
         int initial = Inventory.GetItemQuantity(InventoryItem.ITEM_TYPE.LOG);
@@ -166,7 +351,7 @@ public sealed class CoopTrial : BaseUnityPlugin
         yield return new WaitUntil(() => Partner("initial"));
         if (!_host) Inventory.ChangeItemQuantity(InventoryItem.ITEM_TYPE.LOG, 3);
         yield return new WaitUntil(() => Inventory.GetItemQuantity(InventoryItem.ITEM_TYPE.LOG) >= initial + 3);
-        yield return new WaitForSecondsRealtime(0.4f);
+        yield return Pause(0.4f);
         if (Inventory.GetItemQuantity(InventoryItem.ITEM_TYPE.LOG) != initial + 3) throw new Exception("Duplicated change");
         Mark("quantity", (initial + 3).ToString());
         yield return new WaitUntil(() => Partner("quantity"));
@@ -179,10 +364,26 @@ public sealed class CoopTrial : BaseUnityPlugin
         Mark("resynced", Inventory.GetItemQuantity(InventoryItem.ITEM_TYPE.LOG).ToString());
         yield return new WaitUntil(() => Partner("resynced"));
         yield return new WaitUntil(() => !MP.Runtime.NativeSequencePlaying && Time.timeScale > 0 && Offers().Length > 0);
-        yield return new WaitForSecondsRealtime(1);
+        yield return Pause(1);
         Mark("offers", Offers());
         yield return new WaitUntil(() => Partner("offers"));
         if (Offers() != ReadPartner("offers")) throw new Exception("Different podiums");
+        if (Only("rooms"))
+        {
+            _reading = true;
+            yield return Tour();
+            Mark("pass");
+            yield break;
+        }
+        _replayed = true;
+        // From here on every dialogue is closed on purpose.
+        _reading = false;
+        yield return SharedChoices();
+        if (Only("choices"))
+        {
+            Mark("pass");
+            yield break;
+        }
 
         if (_host)
         {
@@ -198,7 +399,7 @@ public sealed class CoopTrial : BaseUnityPlugin
         yield return new WaitUntil(() => MMConversation.isPlaying && LetterBox.IsPlaying && Local.state.CURRENT_STATE == StateMachine.State.InActive);
         Mark("dialogue", MMConversation.CURRENT_CONVERSATION.Entries[0].TermToSpeak);
         yield return new WaitUntil(() => Partner("dialogue"));
-        yield return new WaitForSecondsRealtime(1.2f);
+        yield return Pause(1.2f);
         if (_host) MMConversation.mmConversation.CloseImmediately();
         yield return new WaitUntil(() => !MMConversation.isPlaying && !LetterBox.IsPlaying && Local.state.CURRENT_STATE != StateMachine.State.InActive);
         Mark("released");
@@ -212,7 +413,7 @@ public sealed class CoopTrial : BaseUnityPlugin
         {
             var closedExit = Door.Doors.First(d => d.RoomLockController == door);
             AccessTools.Method(typeof(Door), "OnTriggerEnter2D").Invoke(closedExit, new object[] { Local.circleCollider2D });
-            if (MP.Runtime.CrusadeSync.ActiveRoomCountdown.Active || MMTransition.IsPlaying)
+            if (MP.Runtime.CrusadeSync.ActiveRoomWait.Active || MMTransition.IsPlaying)
                 throw new Exception("Locked door accepted a traversal");
         }
         Mark("closed");
@@ -252,13 +453,13 @@ public sealed class CoopTrial : BaseUnityPlugin
             }
             PlayerFarming wearer = lamb == _host ? Local : Remote;
             yield return new WaitUntil(() => (curse ? wearer.currentCurse : wearer.currentWeapon) != EquipmentType.None && !wearer.GoToAndStopping);
-            yield return new WaitForSecondsRealtime(1.5f);
+            yield return Pause(1.5f);
             if (lamb == _host) Local.transform.position = new Vector3(lamb ? -2f : 2f, -3f, 0f);
             Mark(who, (curse ? wearer.currentCurse : wearer.currentWeapon).ToString());
             yield return new WaitUntil(() => Partner(who));
         }
         if (!_host) MP.Runtime.RequestResyncFromHost();
-        yield return new WaitForSecondsRealtime(1);
+        yield return Pause(1);
         if (Local.currentWeapon == EquipmentType.None || Remote.currentWeapon == EquipmentType.None)
             throw new Exception("Resync lost a loadout");
         Mark("loadouts", string.Join(";", PlayerFarming.players.OrderBy(p => p.playerID)
@@ -270,19 +471,23 @@ public sealed class CoopTrial : BaseUnityPlugin
         Mark("exit", $"{exit.direction}:{exit.ConnectionType}");
         yield return new WaitUntil(() => Partner("exit"));
         if (!_host) AccessTools.Method(typeof(Door), "OnTriggerEnter2D").Invoke(exit, new object[] { Local.circleCollider2D });
-        yield return new WaitUntil(() => MP.Runtime.CrusadeSync.ActiveRoomCountdown.Active);
+        yield return new WaitUntil(() => MP.Runtime.CrusadeSync.ActiveRoomWait.Active);
         Mark("countdown");
         yield return new WaitUntil(() => Partner("countdown"));
-        if (!_host) MP.Runtime.CrusadeSync.CancelLocalRoomReady();
-        yield return new WaitUntil(() => !MP.Runtime.CrusadeSync.ActiveRoomCountdown.Active);
+        // Waits as long as it takes: nobody is pulled along.
+        yield return new WaitForSecondsRealtime(4f);
+        if (MMTransition.IsPlaying || biome.CurrentRoom != previous) throw new Exception("Left without the partner");
+        // The partner says no.
+        if (_host) MP.Runtime.CrusadeSync.DeclineRoom();
+        yield return new WaitUntil(() => !MP.Runtime.CrusadeSync.ActiveRoomWait.Active);
         if (MMTransition.IsPlaying || biome.CurrentRoom != previous) throw new Exception("Cancellation left the room");
         Mark("cancelled");
         yield return new WaitUntil(() => Partner("cancelled"));
         if (_host) AccessTools.Method(typeof(Door), "OnTriggerEnter2D").Invoke(exit, new object[] { Local.circleCollider2D });
         else
         {
-            yield return new WaitUntil(() => MP.Runtime.CrusadeSync.ActiveRoomCountdown.Active);
-            MP.Runtime.CrusadeSync.ConfirmLocalReadyForPendingRoom();
+            yield return new WaitUntil(() => MP.Runtime.CrusadeSync.ActiveRoomWait.Active);
+            AccessTools.Method(typeof(Door), "OnTriggerEnter2D").Invoke(exit, new object[] { Local.circleCollider2D });
         }
         yield return new WaitUntil(() => biome.CurrentRoom != null && biome.CurrentRoom != previous && !MMTransition.IsPlaying);
         Mark("next", $"{biome.Seed}:{biome.CurrentX}:{biome.CurrentY}");
@@ -310,12 +515,28 @@ public sealed class CoopTrial : BaseUnityPlugin
     private static string Roster() => string.Join(";", DataManager.Instance.Followers.OrderBy(f => f.ID)
         .Select(f => $"{f.ID}:{f.Name}:{f.SkinName}:{f.SkinColour}:{f.SkinVariation}:{string.Join(",", f.Traits.OrderBy(x => x))}"));
 
+    private IEnumerator Meet()
+    {
+        _reading = true;
+        for (float quiet = 0f; quiet < 1f;)
+        {
+            yield return null;
+            bool ready = MP.Runtime.Session.Phase == ConnectionPhase.InGame && MP.Runtime.Session.HasRemotePlayers && PlayerFarming.Location == FollowerLocation.Base &&
+                !MMTransition.IsPlaying && Local != null && Remote != null && !MP.Runtime.NativeSequencePlaying;
+            var prompt = UnityEngine.Object.FindObjectOfType<UIDifficultySelectorOverlayController>();
+            if (prompt != null && !prompt.IsShowing && !prompt.IsHiding) AccessTools.Method(prompt.GetType(), "SelectDifficulty").Invoke(prompt, new object[] { 2 });
+            quiet = ready && UIMenuBase.ActiveMenus.Count == 0 ? quiet + Time.unscaledDeltaTime : 0f;
+        }
+        Mark("met");
+        yield return new WaitUntil(() => Partner("met"));
+    }
+
     // Both players indoctrinate a different newcomer at the same time, and one builds while the other's menu is open.
     private IEnumerator Base()
     {
         yield return new WaitUntil(() => MP.Runtime.Session.Phase == ConnectionPhase.InGame && MP.Runtime.Session.HasRemotePlayers &&
             PlayerFarming.Location == FollowerLocation.Base && !MMTransition.IsPlaying && Local != null && Remote != null);
-        yield return new WaitForSecondsRealtime(3);
+        yield return Pause(3);
         if (!MP.Runtime.SaveSync.IsTemporaryCult) throw new Exception("Not an isolated test cult");
         Mark("base");
         yield return new WaitUntil(() => Partner("base"));
@@ -325,7 +546,7 @@ public sealed class CoopTrial : BaseUnityPlugin
         {
             UIDifficultySelectorOverlayController prompt = null;
             yield return new WaitUntil(() => (prompt = UnityEngine.Object.FindObjectOfType<UIDifficultySelectorOverlayController>()) != null);
-            yield return new WaitForSecondsRealtime(1.5f);
+            yield return Pause(1.5f);
             AccessTools.Method(prompt.GetType(), "SelectDifficulty").Invoke(prompt, new object[] { 2 });
         }
         yield return new WaitUntil(() =>
@@ -336,6 +557,25 @@ public sealed class CoopTrial : BaseUnityPlugin
         if (DifficultyManager.PrimaryDifficulty != DifficultyManager.Difficulty.Hard) throw new Exception("Difficulty is " + DifficultyManager.PrimaryDifficulty);
         Mark("difficulty", DifficultyManager.PrimaryDifficulty.ToString());
         yield return new WaitUntil(() => Partner("difficulty"));
+
+        // The Lamb summons the Goat as soon as that question is answered: once, in full and on both screens. At normal speed, to be seen.
+        _watchable = true;
+        MeshRenderer goat = (_host ? Remote : Local).Spine.GetComponent<MeshRenderer>();
+        bool hidden = goat.forceRenderingOff;
+        MP.Runtime.StartCoroutine(FilmArrival(_host ? Remote : Local, _host ? Local : Remote));
+        for (float end = Time.realtimeSinceStartup + 40f; !MP.Runtime.Arrival.Over;)
+        {
+            if (Time.realtimeSinceStartup > end) throw new Exception("The Goat never arrives");
+            yield return null;
+        }
+        if (_cutShort != null) throw new Exception("Stopped before its end: " + _cutShort);
+        if (!_host && _rose) throw new Exception("The Lamb rose from the circle on the guest's screen");
+        if (MP.Runtime.Arrival.Shown != 1 || !hidden || !goat.enabled || goat.forceRenderingOff)
+            throw new Exception($"The Goat's entrance: shown {MP.Runtime.Arrival.Shown} times, hidden before={hidden}, visible after={goat.enabled && !goat.forceRenderingOff}, own state={Local.state.CURRENT_STATE}");
+        _watchable = false;
+        Mark("arrived");
+        yield return new WaitUntil(() => Partner("arrived"));
+        if (Only("join")) yield break;
 
         if (_host)
         {
@@ -356,7 +596,7 @@ public sealed class CoopTrial : BaseUnityPlugin
         {
             yield return new WaitUntil(() => Partner("menu"));
             Local.transform.position = waiting[0].transform.position;
-            yield return new WaitForSecondsRealtime(1.5f);
+            yield return Pause(1.5f);
             if (Local.interactor.CurrentInteraction == waiting[0]) throw new Exception("Both players can take the same newcomer");
         }
         FollowerRecruit mine = waiting[_host ? 0 : 1];
@@ -371,11 +611,11 @@ public sealed class CoopTrial : BaseUnityPlugin
         {
             if (MMConversation.isPlaying && Time.realtimeSinceStartup - started > 2f) MMConversation.mmConversation.CloseImmediately();
             menu = UnityEngine.Object.FindObjectOfType<UIFollowerIndoctrinationMenuController>();
-            yield return new WaitForSecondsRealtime(0.2f);
+            yield return Pause(0.2f);
         }
         Mark("menu", id.ToString());
         yield return new WaitUntil(() => Partner("menu"));
-        yield return new WaitForSecondsRealtime(1.5f);
+        yield return Pause(1.5f);
         if (menu == null) throw new Exception("The partner's menu closed this one");
         if (Time.timeScale == 0f) throw new Exception("A private menu stopped the world");
         Mark("together");
@@ -399,7 +639,7 @@ public sealed class CoopTrial : BaseUnityPlugin
         }
         yield return new WaitUntil(() => DataManager.Instance.Followers.Count == 2 && DataManager.Instance.Followers_Recruit.Count == 0);
         yield return CloseMenus();
-        yield return new WaitForSecondsRealtime(3f);
+        yield return Pause(3f);
         yield return CloseMenus();
         foreach (FollowerInfo info in DataManager.Instance.Followers)
             if (FollowerManager.FindFollowerByID(info.ID) == null) throw new Exception($"No body for follower {info.Name}");
@@ -413,7 +653,7 @@ public sealed class CoopTrial : BaseUnityPlugin
             StructureManager.BuildStructure(FollowerLocation.Base, StructuresData.GetInfoByType(StructureBrain.TYPES.DECORATION_TREE, 0),
                 portal + new Vector3(4f, -4f), Vector2Int.one);
         yield return new WaitUntil(() => DataManager.Instance.BaseStructures.Count(s => s.Type == StructureBrain.TYPES.DECORATION_TREE) > before);
-        yield return new WaitForSecondsRealtime(2f);
+        yield return Pause(2f);
         Mark("built", string.Join(",", DataManager.Instance.BaseStructures.Where(s => s.Type == StructureBrain.TYPES.DECORATION_TREE).Select(s => s.ID).OrderBy(x => x)));
         yield return new WaitUntil(() => Partner("built"));
 
@@ -421,9 +661,104 @@ public sealed class CoopTrial : BaseUnityPlugin
         DataManager.Instance.STATS_Sacrifices += _host ? 2 : 3;
         if (_host) DataManager.Instance.SozoIntro = true; else DataManager.Instance.MidasIntro = true;
         yield return new WaitUntil(() => DataManager.Instance.STATS_Sacrifices == 5 && DataManager.Instance.SozoIntro && DataManager.Instance.MidasIntro);
-        yield return new WaitForSecondsRealtime(1.5f);
+        yield return Pause(1.5f);
+        yield return Temple();
         Mark("cult", $"{DataManager.Instance.STATS_Sacrifices}:{Roster()}:{DataManager.Instance.CurrentDayIndex}");
         yield return new WaitUntil(() => Partner("cult"));
+    }
+
+    // The first one waits at the door. A partner who says no keeps both outside, a partner who comes takes both in.
+    private IEnumerator Temple()
+    {
+        var sync = MP.Runtime.SplitLocationSync;
+        // This young cult has not built its Temple yet. Other places have a door to it as well, so only the one that comes with it counts.
+        if (_host)
+            StructureManager.BuildStructure(FollowerLocation.Base, StructuresData.GetInfoByType(StructureBrain.TYPES.TEMPLE, 0), Local.transform.position + new Vector3(0f, 9f), new Vector2Int(5, 5));
+        EnterBuilding door = null;
+        for (float end = Time.realtimeSinceStartup + 20f; door == null;)
+        {
+            if (Time.realtimeSinceStartup > end)
+                throw new Exception("The Temple has no door: " + string.Join(", ", UnityEngine.Object.FindObjectsOfType<EnterBuilding>(true).Select(d => $"{d.transform.root.name}/{d.transform.parent?.name}/{d.name} to {d.Destination} active={d.isActiveAndEnabled}")));
+            yield return null;
+            door = UnityEngine.Object.FindObjectsOfType<EnterBuilding>(false).FirstOrDefault(d => d.Destination == FollowerLocation.Church);
+        }
+        // This trial cut the newcomers' dialogue short, which leaves its letterbox behind.
+        LetGo();
+        yield return new WaitUntil(() => !MMTransition.IsPlaying && !MP.Runtime.NativeSequencePlaying && UIMenuBase.ActiveMenus.Count == 0 && Local.state.CURRENT_STATE != StateMachine.State.InActive);
+        // The hint under this player names a key.
+        MMControlPrompt hint = Local.indicator.primaryControlPrompt;
+        string key = string.Concat(hint.GetComponentsInChildren<TMPro.TMP_Text>(false).Select(t => t.text));
+        if (key.Length == 0 || key == "\uE902") MP.Log.Info($"[trial] hint: '{key}'");
+        if (key.Length == 0) throw new Exception("The hint under this player is empty");
+        // Followers look at the same player on both screens.
+        yield return Pause(3f);
+        string faces = string.Join(" ", FollowerManager.FollowersAtLocation(FollowerLocation.Base).Where(f => f != null && f.Brain != null).OrderBy(f => f.Brain.Info.ID)
+            .Select(f => $"{f.Brain.Info.ID}:{f.Brain.CurrentTaskType}:{(f.Spine.Skeleton.ScaleX < 0f ? "right" : "left")}"));
+        Mark("faces", faces);
+        yield return new WaitUntil(() => Partner("faces"));
+        if (faces != ReadPartner("faces")) throw new Exception($"Followers are turned differently: {faces} <> {ReadPartner("faces")}");
+        // A door that nobody stands in opens for visits a frame after it appears.
+        for (float end = Time.realtimeSinceStartup + 10f; !Traverse.Create(door).Field("_doorInitialized").GetValue<bool>(); )
+        {
+            if (Time.realtimeSinceStartup > end) throw new Exception("The Temple door does not work");
+            yield return null;
+        }
+        MP.Log.Info($"[trial] door: {door.name} at {door.transform.position} used={Traverse.Create(door).Field("_triggered").GetValue<bool>()} collider={Local.circleCollider2D} state={Local.state.CURRENT_STATE} partner={MP.Runtime.Session.GetPrimaryRemote()?.Location} body={PlayerFarming.IsAnyPlayerCarryingBody()}");
+        Mark("templeReady");
+        yield return new WaitUntil(() => Partner("templeReady"));
+        if (_host) AccessTools.Method(typeof(EnterBuilding), "OnTriggerEnter2D").Invoke(door, new object[] { Local.circleCollider2D });
+        yield return new WaitUntil(() => sync.Temple.ActiveProposal != null);
+        Mark("templeAsked");
+        yield return new WaitUntil(() => Partner("templeAsked"));
+        if (!_host) sync.RespondToTempleProposal(false);
+        yield return new WaitUntil(() => sync.Temple.ActiveProposal == null);
+        yield return new WaitForSecondsRealtime(2f);
+        if (PlayerFarming.Location != FollowerLocation.Base || MMTransition.IsPlaying) throw new Exception("Went to the Temple after a no");
+        Mark("templeDeclined");
+        yield return new WaitUntil(() => Partner("templeDeclined"));
+        if (_host) AccessTools.Method(typeof(EnterBuilding), "OnTriggerEnter2D").Invoke(door, new object[] { Local.circleCollider2D });
+        yield return new WaitUntil(() => sync.Temple.ActiveProposal != null);
+        Mark("templeAgain");
+        yield return new WaitUntil(() => Partner("templeAgain"));
+        if (!_host) AccessTools.Method(typeof(EnterBuilding), "OnTriggerEnter2D").Invoke(door, new object[] { Local.circleCollider2D });
+        yield return new WaitUntil(() => PlayerFarming.Location == FollowerLocation.Church && !MMTransition.IsPlaying);
+        Mark("temple");
+        yield return new WaitUntil(() => Partner("temple"));
+        yield return Pause(2f);
+        EnterBuilding way = UnityEngine.Object.FindObjectsOfType<EnterBuilding>(false).First(d => d.Destination == FollowerLocation.Base);
+        AccessTools.Method(typeof(EnterBuilding), "OnTriggerEnter2D").Invoke(way, new object[] { Local.circleCollider2D });
+        yield return new WaitUntil(() => PlayerFarming.Location == FollowerLocation.Base && !MMTransition.IsPlaying);
+        Mark("templeLeft");
+        yield return new WaitUntil(() => Partner("templeLeft"));
+    }
+
+    // Pictures of the Goat's entrance, and what both bodies play meanwhile.
+    private string _cutShort;
+    private IEnumerator FilmArrival(PlayerFarming goat, PlayerFarming lamb)
+    {
+        float start = Time.realtimeSinceStartup, next = 0f, done = 1f;
+        string own = null;
+        string last = null;
+        foreach (string name in new[] { "spawn-goat", "respawn-fast-goat", "revived-goat", "revived" })
+            MP.Log.Info($"[trial] {name} takes {goat.Spine.Skeleton.Data.FindAnimation(name)?.Duration:F2} s");
+        Func<PlayerFarming, string> plays = who => $"{who.Spine.AnimationState?.GetCurrent(0)?.Animation?.Name}/{who.state.CURRENT_STATE}/{(who.Spine.GetComponent<MeshRenderer>().enabled ? "on" : "off")}/{(who.Spine.GetComponent<MeshRenderer>().forceRenderingOff ? "hidden" : "seen")}/a={who.Spine.skeleton.A:F1}/x{who.Spine.timeScale:F1}";
+        while (Time.realtimeSinceStartup - start < 9f && goat != null && lamb != null)
+        {
+            float at = Time.realtimeSinceStartup - start;
+            string now = $"goat {plays(goat)} lamb {plays(lamb)}";
+            Spine.TrackEntry track = (_host ? lamb : goat).Spine.AnimationState?.GetCurrent(0);
+            bool ends = own != null && track?.Animation?.Name != own;
+            if (ends && done < 0.97f) _cutShort = $"{own} at {done:P0}";
+            own = track?.Animation?.Name == (_host ? "spawn-goat" : "respawn-fast-goat") ? track.Animation.Name : null;
+            if (own != null) done = track.TrackTime / track.Animation.Duration;
+            if (now != last) MP.Log.Info($"[trial] film {at:F2}: {last = now}");
+            if (at >= next)
+            {
+                ScreenCapture.CaptureScreenshot(FileName(_role, $"film{next:F2}.png"));
+                next += 0.25f;
+            }
+            yield return null;
+        }
     }
 
     private static IEnumerator CloseMenus()
@@ -432,7 +767,7 @@ public sealed class CoopTrial : BaseUnityPlugin
         {
             UIMenuBase top = UIMenuBase.ActiveMenus[UIMenuBase.ActiveMenus.Count - 1];
             top.Hide(true);
-            yield return new WaitForSecondsRealtime(0.5f);
+            yield return Pause(0.5f);
         }
     }
 
@@ -458,15 +793,34 @@ public sealed class CoopTrial : BaseUnityPlugin
     }
 
     // Floor pieces, encounters, plants, props and breakables, by name and place.
+    // What broke here may still be on its way to the partner, so a difference has to last.
     private IEnumerator CompareLayout(string key)
+    {
+        string first = null;
+        yield return Look(key, p => first = p);
+        if (first == null) yield break;
+        yield return Pause(1.5f);
+        string second = null;
+        yield return Look(key + "again", p => second = p);
+        if (second != null) throw new Exception(second);
+        MP.Log.Info($"[trial] {key} differed for a moment: {first}");
+    }
+
+    private IEnumerator Look(string key, Action<string> different)
     {
         var room = MMRoomGeneration.GenerateRoom.Instance;
         // Crumbs of a broken prop fall at random and mean nothing.
         IEnumerable<string> parts = room.GetComponentsInChildren<Transform>(false)
-            .Where(t => !t.name.StartsWith("Rubble") && (t.parent == room.SceneryTransform.transform || t.GetComponent<MMRoomGeneration.IslandPiece>() != null ||
-                t.CompareTag("BreakableDecoration") || t.GetComponent<LongGrass>() != null))
+            .Where(t => (!t.name.StartsWith("Rubble") || t.GetComponent<Structure>() != null) && (t.parent == room.SceneryTransform.transform || t.GetComponent<MMRoomGeneration.IslandPiece>() != null ||
+                t.CompareTag("BreakableDecoration") || t.GetComponent<LongGrass>() != null || t.GetComponent<Structure>() != null))
             .Select(t => $"{t.name}@{t.position.x:F1},{t.position.y:F1}").OrderBy(x => x, StringComparer.Ordinal);
         File.WriteAllLines(FileName(_role, key + ".parts"), parts);
+        File.WriteAllLines(FileName(_role, key + ".dice"), Dice.Where(x => x.Contains(room.name)).OrderBy(x => x, StringComparer.Ordinal));
+        Dice.Clear();
+        // Another picture of the same thing in the same place. Worth knowing, not a failure.
+        File.WriteAllLines(FileName(_role, key + ".looks"), room.GetComponentsInChildren<BreakableDecorationObject>(false)
+            .Select(b => $"{b.name}@{b.transform.position.x:F1},{b.transform.position.y:F1} {string.Join("+", b.transform.Cast<Transform>().Where(c => c.gameObject.activeSelf).Select(c => c.name))}")
+            .OrderBy(x => x, StringComparer.Ordinal));
         Mark(key, parts.Count().ToString());
         yield return new WaitUntil(() => Partner(key));
         string[] mine = Read(FileName(_role, key + ".parts")).Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries), other = Read(FileName(_partner, key + ".parts")).Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
@@ -480,15 +834,19 @@ public sealed class CoopTrial : BaseUnityPlugin
             else only.Add(part);
         }
         only = only.Take(8).ToList();
-        if (only.Count > 0 || mine.Length != other.Length)
-            throw new Exception($"Different room: {mine.Length} against {other.Length} parts, only here: {string.Join(" | ", only)}");
+        // Both have to come to the same verdict, or only one of them looks again.
+        string verdict = only.Count > 0 || mine.Length != other.Length ? $"Different room: {mine.Length} against {other.Length} parts, only here: {string.Join(" | ", only)}" : null;
+        Mark(key + "same", (verdict == null).ToString());
+        yield return new WaitUntil(() => Partner(key + "same"));
+        if (verdict == null && ReadPartner(key + "same") != "True") verdict = "Different room, says the partner";
+        different(verdict);
     }
 
     private IEnumerator Travel(BiomeGenerator biome, int step, Door.Direction side)
     {
         Local.health.HP = Local.health.totalHP;
         yield return new WaitUntil(() => Exit(side) != null && !MMTransition.IsPlaying && !MP.Runtime.NativeSequencePlaying);
-        yield return new WaitForSecondsRealtime(1f);
+        yield return Pause(1f);
         var previous = biome.CurrentRoom;
         Door exit = Exit(side);
         Mark("ready" + step);
@@ -496,8 +854,8 @@ public sealed class CoopTrial : BaseUnityPlugin
         if (_host) AccessTools.Method(typeof(Door), "OnTriggerEnter2D").Invoke(exit, new object[] { Local.circleCollider2D });
         else
         {
-            yield return new WaitUntil(() => MP.Runtime.CrusadeSync.ActiveRoomCountdown.Active);
-            MP.Runtime.CrusadeSync.ConfirmLocalReadyForPendingRoom();
+            yield return new WaitUntil(() => MP.Runtime.CrusadeSync.ActiveRoomWait.Active);
+            AccessTools.Method(typeof(Door), "OnTriggerEnter2D").Invoke(exit, new object[] { Local.circleCollider2D });
         }
         yield return new WaitUntil(() => biome.CurrentRoom != null && biome.CurrentRoom != previous && !MMTransition.IsPlaying);
         yield return Arrive(biome, step);
@@ -507,7 +865,7 @@ public sealed class CoopTrial : BaseUnityPlugin
     {
         Local.health.HP = Local.health.totalHP;
         Local.health.BlueHearts = 20f;
-        yield return new WaitForSecondsRealtime(2.5f);
+        yield return Pause(2.5f);
         Mark("room" + step, $"{biome.CurrentX}:{biome.CurrentY}");
         yield return new WaitUntil(() => Partner("room" + step));
         if (ReadPartner("room" + step) != $"{biome.CurrentX}:{biome.CurrentY}") throw new Exception("Players are in different rooms");
@@ -518,11 +876,286 @@ public sealed class CoopTrial : BaseUnityPlugin
             Door.Doors.Any(d => d != null && d.isActiveAndEnabled && Vector3.Distance(d.PlayerPosition.position, entry) < 2.5f);
         if (Vector3.Distance(entry, Remote.transform.position) > 4f || !inside)
             throw new Exception($"Entered at {entry:F1}, partner at {Remote.transform.position:F1}. {string.Join(" ", _trace)}");
-        // A boss introduces itself first.
+        // A boss introduces itself first, and some rooms have somebody who starts talking.
+        yield return FinishScenes();
         if (!biome.CurrentRoom.IsBoss && (Local.GoToAndStopping || Local.state.CURRENT_STATE == StateMachine.State.InActive))
             throw new Exception($"No control after entering: {Local.state.CURRENT_STATE}");
         yield return CompareLayout("layout" + step);
         yield return Settled();
+    }
+
+    // Reads what is said, takes a card when it is this player's choice, and closes what a player would close.
+    private IEnumerator FinishScenes()
+    {
+        bool reading = _reading;
+        _reading = true;
+        float quiet = 0f;
+        for (float end = Time.realtimeSinceStartup + 45f; quiet < 0.5f && !BiomeGenerator.Instance.CurrentRoom.IsBoss;)
+        {
+            if (Time.realtimeSinceStartup > end)
+                throw new Exception($"A scene does not end: menus={string.Join("+", UIMenuBase.ActiveMenus.Select(m => m.GetType().Name))} " +
+                    $"talking={MMConversation.isPlaying} letterbox={LetterBox.IsPlaying} state={Local.state.CURRENT_STATE}");
+            var cards = UnityEngine.Object.FindObjectOfType<UITarotChoiceOverlayController>();
+            if (cards != null)
+            {
+                if (!cards.IsShowing && !cards.IsHiding && !MP.Runtime.SharedChoice.IsWatching)
+                {
+                    yield return Pause(1f);
+                    Mark("picked" + ++_picked);
+                    Field<MMButton>(cards, "_button1").onClick.Invoke();
+                    yield return Pause(1f);
+                }
+            }
+            else if (UIMenuBase.ActiveMenus.Count > 0)
+            {
+                yield return Pause(1f);
+                if (UIMenuBase.ActiveMenus.Count > 0) UIMenuBase.ActiveMenus[UIMenuBase.ActiveMenus.Count - 1].OnCancelButtonInput();
+                yield return Pause(0.5f);
+            }
+            bool busy = MP.Runtime.NativeSequencePlaying || UIMenuBase.ActiveMenus.Count > 0 || Local.GoToAndStopping || Local.state.CURRENT_STATE == StateMachine.State.InActive;
+            quiet = busy ? 0f : quiet + Time.unscaledDeltaTime;
+            yield return null;
+        }
+        _reading = reading;
+    }
+    private int _picked;
+
+    // ---------------- EVERY KIND OF ROOM ----------------
+
+    // GOIP_COOP_ONLY=rooms. The host enters every place the adventure map of this dungeon knows, in all its variants, and
+    // the rooms a floor can contain. One bad room is written down and the tour goes on.
+    private IEnumerator Tour()
+    {
+        var manager = Map.MapManager.Instance;
+        var results = new List<string>();
+        List<KeyValuePair<Map.NodeBlueprint, string>> places = _host ? Places(BiomeGenerator.Instance, manager.DungeonConfig) : null;
+        if (_host) Mark("places", places.Count.ToString());
+        yield return new WaitUntil(() => _host || Partner("places"));
+        int count = _host ? places.Count : int.Parse(ReadPartner("places"));
+        Application.logMessageReceived += NoteException;
+        for (int i = 0; i < count; i++)
+        {
+            if (_host) Mark("place" + i, places[i].Key.name + "|" + places[i].Value);
+            yield return new WaitUntil(() => _host || Partner("place" + i));
+            string place = _host ? Read(FileName(_role, "place" + i)) : ReadPartner("place" + i);
+            _exceptions.Clear();
+            _scene = "scene" + i;
+            _sceneAt = 0f;
+            string problem = null;
+            yield return Guarded(Visit(i, place, _host ? places[i].Key : null), 60f, p => problem = p);
+            if (problem == null && _exceptions.Count > 0) problem = "Exception: " + _exceptions[0];
+            if (problem != null) LetGo();
+            results.Add($"{(problem == null ? "ok  " : "FAIL")} {place} {problem}");
+            File.WriteAllLines(FileName(_role, "tour.txt"), results);
+            Mark("visited" + i, problem ?? "ok");
+            yield return new WaitUntil(() => Partner("visited" + i));
+        }
+        Application.logMessageReceived -= NoteException;
+    }
+
+    private readonly List<string> _exceptions = new List<string>();
+    private void NoteException(string message, string trace, LogType type)
+    {
+        if (type != LogType.Exception || trace.Contains("SkeletonAnimationLODGlobalManager") || trace.Contains("MMInputField.OnEnable") ||
+            // The game forgets to check whether the grass still exists.
+            trace.Contains("RandomGrassPicker")) return;
+        _exceptions.Add(message + " " + trace.Split('\n')[0]);
+    }
+
+    private static List<KeyValuePair<Map.NodeBlueprint, string>> Places(BiomeGenerator biome, Map.MapConfig config)
+    {
+        var floors = new HashSet<Map.NodeType> { Map.NodeType.FirstFloor, Map.NodeType.DungeonFloor, Map.NodeType.MiniBossFloor, Map.NodeType.Boss,
+            Map.NodeType.FinalBoss, Map.NodeType.Intro_TeleportHome, Map.NodeType.None };
+        var places = new List<KeyValuePair<Map.NodeBlueprint, string>>();
+        var seen = new HashSet<string>();
+        foreach (Map.NodeBlueprint blueprint in config.nodeBlueprints.Where(b => b != null && b.RoomPrefabs != null && !floors.Contains(b.nodeType)))
+            foreach (string path in blueprint.RoomPrefabs)
+                if (!string.IsNullOrEmpty(path) && seen.Add(path)) places.Add(new KeyValuePair<Map.NodeBlueprint, string>(blueprint, path));
+        // Rooms inside a floor borrow a plain place of the map.
+        Map.NodeBlueprint plain = config.nodeBlueprints.First(b => b != null && b.nodeType == Map.NodeType.Stone);
+        IEnumerable<string> inside = biome.CustomDynamicRooms.SelectMany(l => (l.RoomPaths ?? new List<string>()).Concat(l.UseStaticRoomList ? BiomeGenerator.ListOfCustomRoomPrefabs.StaticRoomList : new List<string>()))
+            .Concat(biome.StoryRooms.SelectMany(l => l.Rooms.Select(r => r.RoomPath)));
+        foreach (string path in inside)
+            if (!string.IsNullOrEmpty(path) && seen.Add(path)) places.Add(new KeyValuePair<Map.NodeBlueprint, string>(plain, path));
+        string only = Environment.GetEnvironmentVariable("GOIP_COOP_PLACES");
+        if (!string.IsNullOrEmpty(only)) places = only.Split(',').SelectMany(o => places.Where(p => p.Value.Contains(o))).ToList(); // Named twice, visited twice.
+        return places;
+    }
+
+    private Map.Point _tourPoint;
+    private IEnumerator Visit(int index, string place, Map.NodeBlueprint blueprint)
+    {
+        string path = place.Substring(place.IndexOf('|') + 1);
+        var biome = BiomeGenerator.Instance;
+        var manager = Map.MapManager.Instance;
+        yield return new WaitUntil(() => !MMTransition.IsPlaying && !MP.Runtime.NativeSequencePlaying);
+        BiomeRoom before = biome.CurrentRoom;
+        int seed = biome.Seed;
+        manager.ShowMap(disableInput: true);
+        UIAdventureMapOverlayController map = null;
+        yield return new WaitUntil(() => (map = UnityEngine.Object.FindObjectOfType<UIAdventureMapOverlayController>()) != null && map.isActiveAndEnabled && !map.IsShowing);
+        yield return Pause(0.5f);
+        Mark("open" + index);
+        yield return new WaitUntil(() => Partner("open" + index));
+        if (_host)
+        {
+            // Always the same place of the map, which becomes whatever is visited next.
+            _tourPoint = _tourPoint ?? manager.CurrentMap.GetBossNode().point;
+            Map.Node node = manager.CurrentMap.GetNode(_tourPoint);
+            string[] all = blueprint.RoomPrefabs;
+            node.blueprint = blueprint;
+            node.nodeType = blueprint.nodeType;
+            blueprint.RoomPrefabs = new[] { path };
+            try { manager.EnterNode(node); }
+            finally { blueprint.RoomPrefabs = all; }
+        }
+        Coroutine watch = MP.Runtime.StartCoroutine(WatchProps(index, before));
+        yield return new WaitUntil(() => biome.Seed != seed && biome.CurrentRoom != null && biome.CurrentRoom != before && !MMTransition.IsPlaying && Local != null && Remote != null);
+        if (!biome.Rooms.Any(r => r.GameObjectPath == path)) throw new Exception("Another room: " + string.Join(",", biome.Rooms.Select(r => r.GameObjectPath)));
+        Local.health.HP = Local.health.totalHP;
+        Local.health.BlueHearts = 40f;
+        yield return Pause(1f);
+        yield return FinishScenes();
+        // One scene can lead to the next, a moment later on one side than on the other.
+        Mark("quiet" + index);
+        yield return new WaitUntil(() => Partner("quiet" + index));
+        yield return FinishScenes();
+        string layout = null;
+        yield return Guarded(CompareLayout("tour" + index), 20f, p => layout = p);
+        string content = null, theirs = null;
+        // The second look forgives what only arrived later on one side.
+        foreach (string look in new[] { "content", "again" })
+        {
+            content = Content(biome);
+            Mark(look + index, content);
+            yield return new WaitUntil(() => Partner(look + index));
+            theirs = ReadPartner(look + index);
+            if (content == theirs) break;
+            yield return Pause(3f);
+        }
+        MP.Runtime.StopCoroutine(watch);
+        foreach (Interaction card in biome.CurrentRoom.GameObject.GetComponentsInChildren<Interaction_TarotCard>(true))
+                for (Transform t = card.transform; t != null && t != biome.CurrentRoom.GameObject.transform.parent; t = t.parent)
+                    MP.Log.Info($"[trial] built from {t.name} active={t.gameObject.activeSelf}: {string.Join(",", t.GetComponents<Component>().Where(c => c != null).Select(c => c.GetType().Name))}");
+        if (content != theirs) throw new Exception($"Different content: {content} <> {theirs}");
+        if (layout != null) throw new Exception(layout);
+        yield return Harvest(index, biome);
+    }
+
+    // What a player can see when the room appears, and what of it is gone a moment later without anybody touching it.
+    private IEnumerator WatchProps(int index, BiomeRoom before)
+    {
+        BiomeGenerator biome = BiomeGenerator.Instance;
+        yield return new WaitUntil(() => biome.CurrentRoom != null && biome.CurrentRoom != before && biome.CurrentRoom.GameObject != null && biome.CurrentRoom.GameObject.activeInHierarchy);
+        GameObject room = biome.CurrentRoom.GameObject;
+        MP.Log.Info($"[trial] watching {room.name}, {room.GetComponentsInChildren<SpriteRenderer>(false).Length} pictures");
+        var seen = new Dictionary<SpriteRenderer, string>();
+        float start = Time.unscaledTime;
+        while (room != null)
+        {
+            foreach (KeyValuePair<SpriteRenderer, string> prop in seen.ToList())
+            {
+                if (prop.Key != null && prop.Key.enabled && prop.Key.gameObject.activeInHierarchy) continue;
+                seen.Remove(prop.Key);
+                File.AppendAllText(FileName(_role, "gone" + index), $"{Time.unscaledTime - start:F1}{(MMTransition.IsPlaying ? " dark" : "")} {(prop.Key == null ? "destroyed" : "hidden")} {prop.Value}\n");
+            }
+            foreach (SpriteRenderer prop in room.GetComponentsInChildren<SpriteRenderer>(false))
+            {
+                if (!prop.enabled || prop.sprite == null || seen.ContainsKey(prop)) continue;
+                string name = prop.name;
+                for (Transform t = prop.transform.parent; t != null && t != room.transform; t = t.parent) name = t.name + "/" + name;
+                seen[prop] = $"{name} [{prop.sprite.name}] @{prop.transform.position.x:F1},{prop.transform.position.y:F1}";
+            }
+            yield return new WaitForSecondsRealtime(0.1f);
+        }
+    }
+
+    // Logs, stones and bushes: the same ones, none of them twice, and what one player takes is gone for the other.
+    private IEnumerator Harvest(int index, BiomeGenerator biome)
+    {
+        Func<List<Structure>> all = () => biome.CurrentRoom.GameObject.GetComponentsInChildren<Structure>(false)
+            .Where(x => x.Brain?.Data != null && x.Brain.Data.Type != StructureBrain.TYPES.PLACEMENT_REGION && x.Brain.Data.Type != StructureBrain.TYPES.WEEDS)
+            .OrderBy(x => x.Brain.Data.Position.x).ThenBy(x => x.Brain.Data.Position.y).ToList();
+        Func<string> list = () => string.Join(" ", all().Select(x => $"{x.Brain.Data.Type}@{x.Brain.Data.Position.x:F1},{x.Brain.Data.Position.y:F1}"));
+        Mark("resources" + index, list());
+        yield return new WaitUntil(() => Partner("resources" + index));
+        string mine = list(), theirs = ReadPartner("resources" + index);
+        if (mine != theirs) throw new Exception($"Different resources: {mine} <> {theirs}");
+        string twice = all().GroupBy(x => $"{x.Brain.Data.Type}@{x.Brain.Data.Position:F1}").FirstOrDefault(g => g.Count() > 1)?.Key;
+        if (twice != null) throw new Exception("Twice in the same place: " + twice);
+        if (all().Count == 0) yield break;
+        int before = all().Count;
+        bool actor = _host == (index % 2 == 0);
+        Mark("harvest" + index);
+        yield return new WaitUntil(() => Partner("harvest" + index));
+        if (actor) all()[0].Brain.Remove();
+        for (float end = Time.realtimeSinceStartup + 4f; all().Count != before - 1;)
+        {
+            if (Time.realtimeSinceStartup > end) throw new Exception($"{(actor ? "Own" : "The partner's")} harvest: {before} before, {all().Count} now");
+            yield return null;
+        }
+        yield return Pause(1f);
+        Mark("harvested" + index, list());
+        yield return new WaitUntil(() => Partner("harvested" + index));
+        if (Read(FileName(_role, "harvested" + index)) != ReadPartner("harvested" + index)) throw new Exception("Different resources after the harvest");
+    }
+
+    private static string Content(BiomeGenerator biome)
+    {
+        GameObject room = biome.CurrentRoom.GameObject;
+        IEnumerable<string> things = room.GetComponentsInChildren<Interaction>(false).Where(x => x.enabled).Select(x => x is Interaction_TarotCard ? $"{x.GetType().Name}({x.transform.parent?.name}/{x.name}@{x.transform.position:F1})" : x.GetType().Name);
+        IEnumerable<string> captives = room.GetComponentsInChildren<Interaction>(false)
+            .Select(x => Traverse.Create(x).Field(x is Interaction_FirstFreeFollower ? "_followerInfo" : "followerInfo"))
+            .Where(f => f.FieldExists()).Select(f => f.GetValue() as FollowerInfo).Where(f => f != null)
+            .Select(f => $"{f.Name}/{f.SkinName}/{f.SkinColour}/{f.SkinVariation}/{string.Join("+", f.Traits.OrderBy(t => t))}");
+        return string.Join("|", new[] { things, captives }.Select(part => string.Join(",", part.OrderBy(x => x, StringComparer.Ordinal)))) + $"|{Offers()}|{Enemies().Count > 0}";
+    }
+
+    // Runs steps by itself, so that a failure or a wait without end stays inside.
+    private static IEnumerator Guarded(IEnumerator work, float seconds, Action<string> failed)
+    {
+        var steps = new Stack<IEnumerator>();
+        steps.Push(work);
+        float end = Time.realtimeSinceStartup + seconds;
+        while (steps.Count > 0)
+        {
+            object next = null;
+            bool more = false;
+            try
+            {
+                more = steps.Peek().MoveNext();
+                if (more) next = steps.Peek().Current;
+            }
+            catch (Exception ex)
+            {
+                failed(ex is NullReferenceException ? ex.ToString().Replace('\n', ' ') : ex.Message);
+                yield break;
+            }
+            if (!more) { steps.Pop(); continue; }
+            if (next is IEnumerator nested && !(next is CustomYieldInstruction)) { steps.Push(nested); continue; }
+            if (next is CustomYieldInstruction wait)
+            {
+                while (true)
+                {
+                    bool waiting;
+                    try { waiting = wait.keepWaiting; }
+                    catch (Exception ex) { failed(ex.Message); yield break; }
+                    if (!waiting) break;
+                    if (Time.realtimeSinceStartup > end) { failed("Stuck. " + Describe(Local) + (LetterBox.IsPlaying ? " letterbox" : "") + (MMTransition.IsPlaying ? " transition" : "")); yield break; }
+                    yield return null;
+                }
+            }
+            else yield return next;
+            if (Time.realtimeSinceStartup > end) { failed("Too slow"); yield break; }
+        }
+    }
+
+    private static void LetGo()
+    {
+        if (MMConversation.isPlaying && MMConversation.mmConversation != null) MMConversation.mmConversation.CloseImmediately();
+        foreach (UIMenuBase menu in UIMenuBase.ActiveMenus.ToList()) if (menu != null) menu.Hide(immediate: true);
+        if (LetterBox.IsPlaying) LetterBox.Hide();
+        PlayerFarming.SetStateForAllPlayers();
     }
 
     private static Door Exit(Door.Direction side) => Door.Doors.FirstOrDefault(d => d != null && d.isActiveAndEnabled && d.direction == side &&
@@ -566,7 +1199,7 @@ public sealed class CoopTrial : BaseUnityPlugin
 
     private IEnumerator Clear(BiomeGenerator biome, int step)
     {
-        yield return new WaitForSecondsRealtime(1f);
+        yield return Pause(1f);
         Mark("scan" + step, Enemies().Count.ToString());
         yield return new WaitUntil(() => Partner("scan" + step));
         if (int.Parse(Read(FileName("Host", "scan" + step))) > 0) yield return Fight(biome, step);
@@ -582,7 +1215,7 @@ public sealed class CoopTrial : BaseUnityPlugin
     private IEnumerator ChooseBossFloor(BiomeGenerator biome)
     {
         yield return new WaitUntil(() => Exit(Door.Direction.North) != null && !MMTransition.IsPlaying && !MP.Runtime.NativeSequencePlaying);
-        yield return new WaitForSecondsRealtime(1f);
+        yield return Pause(1f);
         Door exit = Exit(Door.Direction.North);
         int floor = GameManager.CurrentDungeonFloor;
         Mark("floorEnd");
@@ -590,16 +1223,35 @@ public sealed class CoopTrial : BaseUnityPlugin
         if (_host) AccessTools.Method(typeof(Door), "OnTriggerEnter2D").Invoke(exit, new object[] { Local.circleCollider2D });
         else
         {
-            yield return new WaitUntil(() => MP.Runtime.CrusadeSync.ActiveRoomCountdown.Active);
-            MP.Runtime.CrusadeSync.ConfirmLocalReadyForPendingRoom();
+            yield return new WaitUntil(() => MP.Runtime.CrusadeSync.ActiveRoomWait.Active);
+            AccessTools.Method(typeof(Door), "OnTriggerEnter2D").Invoke(exit, new object[] { Local.circleCollider2D });
         }
         UIAdventureMapOverlayController overlay = null;
         yield return new WaitUntil(() => (overlay = UnityEngine.Object.FindObjectOfType<UIAdventureMapOverlayController>()) != null &&
             overlay.isActiveAndEnabled && !overlay.IsShowing && Map.MapManager.Instance.CurrentNode != null);
-        yield return new WaitForSecondsRealtime(2f);
+        yield return Pause(2f);
         Mark("map", RouteMap());
         yield return new WaitUntil(() => Partner("map"));
         if (ReadPartner("map") != Read(FileName(_role, "map"))) throw new Exception("Different adventure maps");
+        // The guest follows what the host highlights.
+        Func<string> looking = () => (MonoSingleton<src.UINavigator.UINavigatorNew>.Instance.CurrentSelectable as MMButton)?.GetComponentInParent<AdventureMapNode>()?.MapNode.point.ToString() ?? "";
+        foreach (int look in new[] { 0, 1 })
+        {
+            if (_host)
+            {
+                List<Map.Point> next = Map.MapManager.Instance.CurrentNode.outgoing;
+                MonoSingleton<src.UINavigator.UINavigatorNew>.Instance.NavigateToNew(overlay.NodeFromPoint(next[Math.Min(look, next.Count - 1)]).Button);
+                yield return Pause(0.3f);
+                Mark("looks" + look, looking());
+            }
+            else
+            {
+                yield return new WaitUntil(() => Partner("looks" + look));
+                yield return new WaitUntil(() => looking() == ReadPartner("looks" + look));
+                Mark("looks" + look, looking());
+            }
+            yield return new WaitUntil(() => Partner("looks" + look));
+        }
         // A shortcut past the floors in between.
         var boss = Map.MapManager.Instance.CurrentMap.GetBossNode();
         // Every other run the client's map lacks it, as after an event that redrew both maps, and the host's has to win.
@@ -638,7 +1290,7 @@ public sealed class CoopTrial : BaseUnityPlugin
         Mark("approached");
         yield return new WaitUntil(() => (manager = UnityEngine.Object.FindObjectOfType<MiniBossManager>()) != null &&
             !LetterBox.IsPlaying && !RoomLockController.DoorsOpen && Enemies().Count > 0);
-        yield return new WaitForSecondsRealtime(1f);
+        yield return Pause(1f);
         string name = Field<MiniBossController>(manager, "CurrentMiniBoss").name;
         Mark("boss", $"{name}:{string.Join(",", Enemies().Select(h => $"{h.name}:{h.totalHP:F1}").OrderBy(x => x))}");
         yield return new WaitUntil(() => Partner("boss"));
@@ -653,7 +1305,7 @@ public sealed class CoopTrial : BaseUnityPlugin
                 Local.transform.position = target.transform.position + new Vector3(_host ? -1.2f : 1.2f, 0f);
                 target.DealDamage(6f, Local.gameObject, target.transform.position);
             }
-            yield return new WaitForSecondsRealtime(0.3f);
+            yield return Pause(0.3f);
         }
         Mark("bossDown", name);
         yield return new WaitUntil(() => Partner("bossDown"));
@@ -662,7 +1314,9 @@ public sealed class CoopTrial : BaseUnityPlugin
         yield return new WaitUntil(() => (freed = UnityEngine.Object.FindObjectOfType<Interaction_FollowerSpawn>()) != null && freed.Interactable && !LetterBox.IsPlaying);
         Mark("freed");
         yield return new WaitUntil(() => Partner("freed"));
-        if (!_host)
+        // Whoever comes first holds the prompt, as in local co-op, so the one who does not convert makes room.
+        if (_host) Local.transform.position = freed.transform.position + new Vector3(-5f, 0f);
+        else
         {
             Local.transform.position = freed.transform.position + new Vector3(0f, -0.7f);
             yield return new WaitUntil(() => Local.interactor.CurrentInteraction == freed);
@@ -670,30 +1324,91 @@ public sealed class CoopTrial : BaseUnityPlugin
         }
         yield return new WaitUntil(() => freed == null);
         Mark("converted");
+        // The chest opens, and the kill counts, once somebody takes one of the rewards on offer. Here that is the client.
+        if (manager.SingleChoiceRewardOptions.Count > 0)
+        {
+            Func<List<SingleChoiceRewardOption>> offered = () => manager.SingleChoiceRewardOptions
+                .Where(o => o != null && o.isActiveAndEnabled && o.Option != null).ToList();
+            yield return new WaitUntil(() => offered().Count > 0);
+            yield return Pause(1f);
+            Mark("choices", string.Join(",", offered().Select(o => $"{o.Option.itemToBuy}:{o.Option.quantity}")));
+            yield return new WaitUntil(() => Partner("choices"));
+            if (ReadPartner("choices") != Read(FileName(_role, "choices"))) throw new Exception("Different rewards on offer");
+            if (DataManager.Instance.CheckKilledBosses(name)) throw new Exception("The kill counted before the choice");
+            if (!_host)
+            {
+                var choice = Field<Interaction_PickUpLoot>(offered()[0], "interaction");
+                Local.transform.position = choice.transform.position + new Vector3(0f, -0.3f);
+                yield return new WaitUntil(() => Local.interactor.CurrentInteraction == choice);
+                AccessTools.Method(typeof(Interactor), "Interact").Invoke(Local.interactor, new object[] { choice });
+            }
+        }
         yield return new WaitUntil(() => DataManager.Instance.CheckKilledBosses(name));
+        Mark("counted", name);
         // Coins fly out of the chest and to whoever is close.
         Local.transform.position = manager.Chest.transform.position + new Vector3(_host ? -1f : 1f, -1f);
-        yield return new WaitForSecondsRealtime(10f);
+        yield return Pause(10f);
         string after = Loot();
         if (after == before) throw new Exception("The boss gave nothing");
-        Mark("reward", $"{after}|{string.Join(",", DataManager.Instance.Followers_Recruit.Select(f => $"{f.ID}:{f.Name}:{f.SkinName}"))}|{DataManager.Instance.BeatenFirstMiniBoss}|{DataManager.Instance.KillsInGame}");
-        yield return new WaitUntil(() => Partner("reward"));
-        if (ReadPartner("reward") != Read(FileName(_role, "reward"))) throw new Exception("Different rewards");
+        Func<string> result = () => $"{Loot()}|{string.Join(",", DataManager.Instance.Followers_Recruit.Select(f => $"{f.ID}:{f.Name}:{f.SkinName}"))}|{DataManager.Instance.BeatenFirstMiniBoss}|{DataManager.Instance.KillsInGame}";
+        // Something picked up this very moment may still be on its way to the partner.
+        for (int look = 0; ; look++)
+        {
+            Mark("reward" + look, result());
+            yield return new WaitUntil(() => Partner("reward" + look));
+            string mine = Read(FileName(_role, "reward" + look)), theirs = ReadPartner("reward" + look);
+            if (mine == theirs) break;
+            if (look == 3) throw new Exception($"Different rewards: {mine} <> {theirs}");
+            yield return Pause(3f);
+        }
+    }
+
+    // Hidden enemies are hidden for both, and one player alone is enough to wake them.
+    private IEnumerator Ambush(int step)
+    {
+        Func<List<EnemyScuttleSwiper>> waiting = () => Enemies().Select(h => h.GetComponent<EnemyScuttleSwiper>())
+            .Where(e => e != null && e.health.invincible && e.StartHidden != EnemyScuttleSwiper.StartingStates.Wandering).OrderBy(e => e.name).ToList();
+        Mark("ambush" + step, string.Join(",", waiting().Select(e => $"{e.name}:{(e.Spine.GetComponent<MeshRenderer>().enabled ? "seen" : "unseen")}:{e.Spine.transform.localPosition.z:F0}")));
+        yield return new WaitUntil(() => Partner("ambush" + step));
+        if (ReadPartner("ambush" + step) != Read(FileName(_role, "ambush" + step)))
+            throw new Exception($"Hidden enemies differ: {Read(FileName(_role, "ambush" + step))} <> {ReadPartner("ambush" + step)}");
+        if (waiting().Count == 0 && Read(FileName(_role, "ambush" + step)).Length == 0) yield break;
+        if (_host && waiting().Count > 0)
+        {
+            EnemyScuttleSwiper first = waiting()[0];
+            Local.transform.position = (first.HiddenOffsetIsGlobalPosition ? Vector3.zero : first.transform.position) + first.HiddenOffset;
+        }
+        for (float end = Time.realtimeSinceStartup + 12f; waiting().Count > 0;)
+        {
+            if (Time.realtimeSinceStartup > end) throw new Exception("The ambush never starts: " + DescribeEnemies());
+            yield return null;
+        }
+        Mark("awake" + step);
+        yield return new WaitUntil(() => Partner("awake" + step));
+        yield return Pause(1f);
     }
 
     private IEnumerator Fight(BiomeGenerator biome, int step)
     {
-        yield return new WaitForSecondsRealtime(1.5f);
+        yield return Pause(1.5f);
         Mark("enemies" + step, string.Join(",", Enemies().Select(h => $"{h.name}:{h.totalHP:F1}").OrderBy(x => x)));
         yield return new WaitUntil(() => Partner("enemies" + step));
+        MP.Log.Info($"[trial] before the fight: {DescribeEnemies()}");
         if (ReadPartner("enemies" + step) != Read(FileName(_role, "enemies" + step))) throw new Exception("Different enemies");
 
+        yield return Ambush(step);
         int kills = DataManager.Instance.KillsInGame, fallen = 0;
         Local.health.enabled = true;
         // Each player strikes through the native damage call until the room is clear.
-        for (float end = Time.realtimeSinceStartup + 120f; !RoomLockController.DoorsOpen;)
+        float begun = Time.realtimeSinceStartup, tell = begun + 6f;
+        for (float end = begun + 25f; !RoomLockController.DoorsOpen;)
         {
-            if (Time.realtimeSinceStartup > end) throw new Exception($"Room never cleared, {Enemies().Count} enemies left");
+            if (Time.realtimeSinceStartup > tell)
+            {
+                tell += 6f;
+                MP.Log.Info($"[trial] a long fight, {fallen} strikes: {DescribeEnemies()}");
+            }
+            if (Time.realtimeSinceStartup > end) throw new Exception($"Room never cleared after {fallen} strikes: {DescribeEnemies()}");
             List<Health> alive = Enemies();
             if (alive.Count > 0 && !Local.IsKnockedOut)
             {
@@ -703,10 +1418,10 @@ public sealed class CoopTrial : BaseUnityPlugin
                 target.DealDamage(4f, Local.gameObject, target.transform.position);
                 fallen++;
             }
-            yield return new WaitForSecondsRealtime(0.3f);
+            yield return Pause(0.3f);
         }
         if (fallen == 0) throw new Exception("Never struck an enemy");
-        yield return new WaitForSecondsRealtime(3f);
+        yield return Pause(3f);
         if (Enemies().Count != 0) throw new Exception("Enemies outlived the room");
         Mark("cleared" + step, $"{biome.CurrentX}:{biome.CurrentY}:{DataManager.Instance.KillsInGame}");
         yield return new WaitUntil(() => Partner("cleared" + step));
@@ -717,7 +1432,7 @@ public sealed class CoopTrial : BaseUnityPlugin
     private IEnumerator Revive()
     {
         // The game wakes everyone twice after a room is cleared.
-        yield return new WaitForSecondsRealtime(7f);
+        yield return Pause(7f);
         if (!_host)
         {
             Local.health.BlueHearts = 0f;
@@ -727,18 +1442,18 @@ public sealed class CoopTrial : BaseUnityPlugin
         yield return new WaitUntil(() => (_host ? Remote : Local).IsKnockedOut);
         Mark("knockedOut");
         yield return new WaitUntil(() => Partner("knockedOut"));
-        yield return new WaitForSecondsRealtime(3f);
+        yield return Pause(3f);
         if (!(_host ? Remote : Local).IsKnockedOut) throw new Exception("Stood up without help");
         if (_host)
         {
             Local.health.HP = Local.health.totalHP;
             Local.transform.position = Remote.transform.position + Vector3.right * 0.5f;
             var help = Remote.GetComponent<Interaction_CoopRevive>();
-            yield return new WaitForSecondsRealtime(1f);
+            yield return Pause(1f);
             help.OnInteract(Local.state);
         }
         yield return new WaitUntil(() => !(_host ? Remote : Local).IsKnockedOut);
-        yield return new WaitForSecondsRealtime(2f);
+        yield return Pause(2f);
         if ((_host ? Remote : Local).health.HP <= 0f) throw new Exception("Revived without health");
         Mark("revived");
         yield return new WaitUntil(() => Partner("revived"));
@@ -748,7 +1463,7 @@ public sealed class CoopTrial : BaseUnityPlugin
     private IEnumerator Fall()
     {
         // The game wakes everyone twice after a room becomes active.
-        yield return new WaitForSecondsRealtime(8f);
+        yield return Pause(8f);
         foreach (bool host in new[] { false, true })
         {
             PlayerFarming victim = host == _host ? Local : Remote;
@@ -763,14 +1478,14 @@ public sealed class CoopTrial : BaseUnityPlugin
                     Local.health.BlueHearts = Local.health.BlackHearts = Local.health.SpiritHearts = 0f;
                     Local.health.HP = 1f;
                     Local.health.DealDamage(5f, Local.gameObject, Local.transform.position, false, Health.AttackTypes.Melee, true);
-                    yield return new WaitForSecondsRealtime(0.3f);
+                    yield return Pause(0.3f);
                 }
             }
             if (!host) yield return new WaitUntil(() => victim.IsKnockedOut);
             if (host && !(_host ? Remote : Local).IsKnockedOut) throw new Exception("The first one stood up again");
             Mark(host ? "hostFell" : "clientFell");
             yield return new WaitUntil(() => Partner(host ? "hostFell" : "clientFell"));
-            yield return new WaitForSecondsRealtime(2f);
+            yield return Pause(2f);
         }
         UIDeathScreenOverlayController results = null;
         yield return new WaitUntil(() => (results = UnityEngine.Object.FindObjectOfType<UIDeathScreenOverlayController>()) != null);
@@ -781,12 +1496,12 @@ public sealed class CoopTrial : BaseUnityPlugin
         {
             var next = Field<MMButton>(results, "_continueButton");
             yield return new WaitUntil(() => next.interactable && next.enabled);
-            yield return new WaitForSecondsRealtime(1f);
+            yield return Pause(1f);
             next.onClick.Invoke();
         }
         yield return new WaitUntil(() => MP.Runtime.Session.Phase == ConnectionPhase.InGame && PlayerFarming.Location == FollowerLocation.Base &&
             BiomeBaseManager.Instance != null && !MMTransition.IsPlaying && Local != null && Remote != null && !LetterBox.IsPlaying);
-        yield return new WaitForSecondsRealtime(5f);
+        yield return Pause(5f);
         if (Local.IsKnockedOut || Local.health.HP <= 0f || Local.state.CURRENT_STATE == StateMachine.State.InActive)
             throw new Exception($"Came home {Local.state.CURRENT_STATE} with {Local.health.HP} hearts");
         int bodies = FollowerManager.FollowersAtLocation(FollowerLocation.Base).Count;
@@ -802,13 +1517,13 @@ public sealed class CoopTrial : BaseUnityPlugin
         if (!_host)
         {
             MP.Runtime.Disconnect("Trial");
-            yield return new WaitForSecondsRealtime(2f);
+            yield return Pause(2f);
             MP.Runtime.StartClient(MP.Options.AutoIp, MP.Options.AutoPort);
         }
         else yield return new WaitUntil(() => !MP.Runtime.Session.HasRemotePlayers);
         yield return new WaitUntil(() => MP.Runtime.Session.Phase == ConnectionPhase.InGame && MP.Runtime.Session.HasRemotePlayers &&
             Local != null && Remote != null && !MMTransition.IsPlaying && BiomeGenerator.Instance?.CurrentRoom != null);
-        yield return new WaitForSecondsRealtime(4f);
+        yield return Pause(4f);
         biome = BiomeGenerator.Instance;
         if (LetterBox.IsPlaying || MP.Runtime.CutsceneSync.IsPlaying || Local.GoToAndStopping || Local.state.CURRENT_STATE == StateMachine.State.InActive)
             throw new Exception($"No control after rejoining: {Local.state.CURRENT_STATE}");

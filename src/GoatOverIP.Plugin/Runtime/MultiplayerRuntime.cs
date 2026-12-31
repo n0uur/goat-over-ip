@@ -57,6 +57,8 @@ namespace GoatOverIP.Plugin.Runtime
         private int _pendingAck;
         private int _sessionGeneration;
         internal AdventureMapSync AdventureMap { get; private set; }
+        public SharedChoiceSync SharedChoice { get; private set; }
+        public GoatArrival Arrival { get; private set; }
         private uint _playerStateSeq;
 
         private float _playerSyncTimer;
@@ -122,6 +124,8 @@ namespace GoatOverIP.Plugin.Runtime
             DoorSync = new DoorSyncService(this, SendToHostOrBroadcast, log);
             WeaponSync = new WeaponSyncService(this, SendToHostOrBroadcast, log);
             AdventureMap = new AdventureMapSync(this, SendToHostOrBroadcast);
+            SharedChoice = new SharedChoiceSync(this, SendToHostOrBroadcast, log);
+            Arrival = new GoatArrival(this, SendToHostOrBroadcast, log);
             CultState = new CultStateSyncService(this, SendToHostOrBroadcast, log);
             SaveSync.Shared = cult =>
             {
@@ -382,6 +386,8 @@ namespace GoatOverIP.Plugin.Runtime
             DoorSync.Reset();
             WeaponSync.Reset();
             AdventureMap.Reset();
+            SharedChoice.Reset();
+            Arrival.Reset();
             CultState.Reset();
             FollowerSync.Reset();
             StructureSync.Reset();
@@ -402,6 +408,7 @@ namespace GoatOverIP.Plugin.Runtime
             EncounterSync.Resync();
             LootSync.Resync();
             StorySync.Resync();
+            SharedChoice.Resync();
         }
 
         private void CreateTransport()
@@ -505,6 +512,8 @@ namespace GoatOverIP.Plugin.Runtime
                 EncounterSync.Tick();
                 LootSync.Tick();
                 StorySync.Tick();
+                SharedChoice.Tick();
+                Arrival.Tick();
             }
             CrusadeSync.Tick();
             CombatSync.ClientTickEnemyInterpolation(dt);
@@ -749,6 +758,8 @@ namespace GoatOverIP.Plugin.Runtime
                 DoorSync.Reset();
                 WeaponSync.Reset();
                 AdventureMap.Reset();
+                SharedChoice.LeaveScene();
+                Arrival.LeaveScene();
                 CombatSync.ClearRoomEnemyRegistry();
                 CultState.LeaveScene();
                 FollowerSync.LeaveScene();
@@ -895,6 +906,12 @@ namespace GoatOverIP.Plugin.Runtime
                     case PacketType.AdventureMapChoice:
                         AdventureMap.Handle(r);
                         break;
+                    case PacketType.GoatArrival:
+                        Arrival.Handle(r);
+                        break;
+                    case PacketType.SharedChoice:
+                        SharedChoice.Handle(r);
+                        break;
                     case PacketType.CultState:
                         CultState.Handle(r);
                         break;
@@ -928,8 +945,8 @@ namespace GoatOverIP.Plugin.Runtime
                     case PacketType.RoomTransitionReady:
                         CrusadeSync.HostHandleRoomReady(r);
                         break;
-                    case PacketType.RoomTransitionCountdown:
-                        CrusadeSync.ClientHandleRoomCountdown(r);
+                    case PacketType.RoomTransitionWait:
+                        CrusadeSync.ClientHandleRoomWait(r);
                         break;
                     case PacketType.FloorPlan:
                         FloorPlan.Receive(r.ReadBytes());
@@ -1049,6 +1066,7 @@ namespace GoatOverIP.Plugin.Runtime
             byte[] rawSave = SaveSync.CaptureHostDataManagerBytes();
             int transferId = _nextTransferId++;
             _pendingAck = transferId;
+            Arrival.Expect();
             SnapshotSplitResult split = SnapshotChunker.Split(transferId, rawSave, ProtocolConstants.SnapshotChunkSize);
 
             NetWriter begin = new NetWriter(PacketType.SaveSnapshotBegin, 64);
@@ -1154,6 +1172,7 @@ namespace GoatOverIP.Plugin.Runtime
                     Session.Phase = ConnectionPhase.InGame;
                     Session.StatusMessage = "Connected (Goat)";
                     _pendingAck = transferId;
+                    Arrival.Expect();
                 });
 
             if (!started)

@@ -11,10 +11,9 @@ namespace GoatOverIP.Tests
         {
             CrusadeCoordinator cc = new CrusadeCoordinator();
 
-            PendingCrusadeProposal prop = cc.CreateProposal(0, "Lamb", location: 8, sceneName: "Dungeon1", nowSeconds: 100.0);
+            PendingCrusadeProposal prop = cc.CreateProposal(0, "Lamb", location: 8, sceneName: "Dungeon1");
             Assert.NotNull(cc.ActiveProposal);
             Assert.Equal("Lamb", prop.ProposerName);
-            Assert.False(cc.CheckProposalExpired(120.0));
 
             // Wrong ID ignored
             Assert.Equal(CrusadeProposalOutcome.Ignored, cc.HandleProposalResponse(999, accepted: true));
@@ -25,44 +24,40 @@ namespace GoatOverIP.Tests
             Assert.Null(cc.ActiveProposal);
 
             // Decline
-            PendingCrusadeProposal prop2 = cc.CreateProposal(1, "Goat", location: 12, sceneName: "Dungeon2", nowSeconds: 200.0);
+            PendingCrusadeProposal prop2 = cc.CreateProposal(1, "Goat", location: 12, sceneName: "Dungeon2");
             Assert.Equal(CrusadeProposalOutcome.Declined, cc.HandleProposalResponse(prop2.ProposalId, accepted: false));
-            Assert.Null(cc.ActiveProposal);
-
-            // Expiry after 30s
-            cc.CreateProposal(0, "Lamb", location: 8, sceneName: "Dungeon1", nowSeconds: 300.0);
-            Assert.True(cc.CheckProposalExpired(331.0));
             Assert.Null(cc.ActiveProposal);
         }
 
         [Fact]
-        public void CrusadeCoordinator_RoomTransition_InstantWhenBothReady_Or3sCancellableCountdown()
+        public void CrusadeCoordinator_RoomTransition_WaitsForEverybody()
         {
             CrusadeCoordinator cc = new CrusadeCoordinator();
+            Assert.Equal(RoomTransitionOutcome.Waiting, cc.SetPlayerReadyForRoom(0, "Lamb", 0, 1, ready: true, totalPlayers: 2));
+            Assert.Equal(RoomTransitionOutcome.Waiting, cc.SetPlayerReadyForRoom(0, "Lamb", 0, 1, ready: true, totalPlayers: 2));
+            Assert.True(cc.RoomWaitActive);
+            Assert.Equal(0, cc.RoomInitiatorId);
 
-            // 1 player touches North door (0, 1) -> starts 3s countdown
-            RoomTransitionOutcome o1 = cc.SetPlayerReadyForRoom(0, "Lamb", 0, 1, ready: true, totalPlayers: 2, nowSeconds: 10.0, out float rem1);
-            Assert.Equal(RoomTransitionOutcome.CountdownUpdated, o1);
-            Assert.True(cc.RoomCountdownActive);
-            Assert.InRange(rem1, 2.9f, 3.1f);
+            // Walking away ends it.
+            Assert.Equal(RoomTransitionOutcome.Cancelled, cc.SetPlayerReadyForRoom(0, "Lamb", 0, 1, ready: false, totalPlayers: 2));
+            Assert.False(cc.RoomWaitActive);
 
-            // Stepping back cancels countdown cleanly
-            RoomTransitionOutcome oCancel = cc.SetPlayerReadyForRoom(0, "Lamb", 0, 1, ready: false, totalPlayers: 2, nowSeconds: 11.0, out _);
-            Assert.Equal(RoomTransitionOutcome.Cancelled, oCancel);
-            Assert.False(cc.RoomCountdownActive);
+            // So does a partner who never came and says no.
+            cc.SetPlayerReadyForRoom(0, "Lamb", 0, 1, ready: true, totalPlayers: 2);
+            Assert.Equal(RoomTransitionOutcome.Cancelled, cc.SetPlayerReadyForRoom(1, "Goat", 0, 1, ready: false, totalPlayers: 2));
+            Assert.Equal(RoomTransitionOutcome.Waiting, cc.SetPlayerReadyForRoom(1, "Goat", 0, 1, ready: true, totalPlayers: 2));
 
-            // Re-enter door, wait 3s -> commits automatically
-            cc.SetPlayerReadyForRoom(0, "Lamb", 0, 1, ready: true, totalPlayers: 2, nowSeconds: 20.0, out _);
-            Assert.Equal(RoomTransitionOutcome.CountdownUpdated, cc.TickRoomCountdown(21.5, out float midRem));
-            Assert.InRange(midRem, 1.4f, 1.6f);
-            Assert.Equal(RoomTransitionOutcome.CommitNow, cc.TickRoomCountdown(23.1, out _));
-            Assert.False(cc.RoomCountdownActive);
+            Assert.Equal(RoomTransitionOutcome.CommitNow, cc.SetPlayerReadyForRoom(0, "Lamb", 0, 1, ready: true, totalPlayers: 2));
+            Assert.False(cc.RoomWaitActive);
+        }
 
-            // Both players touch door -> commits immediately without waiting 3s!
-            cc.SetPlayerReadyForRoom(0, "Lamb", 1, 0, ready: true, totalPlayers: 2, nowSeconds: 30.0, out _);
-            RoomTransitionOutcome oBoth = cc.SetPlayerReadyForRoom(1, "Goat", 1, 0, ready: true, totalPlayers: 2, nowSeconds: 30.2, out _);
-            Assert.Equal(RoomTransitionOutcome.CommitNow, oBoth);
-            Assert.False(cc.RoomCountdownActive);
+        [Fact]
+        public void CrusadeCoordinator_DifferentDoorsNeverOpen()
+        {
+            CrusadeCoordinator cc = new CrusadeCoordinator();
+            cc.SetPlayerReadyForRoom(0, "Lamb", 0, 1, ready: true, totalPlayers: 2);
+            Assert.Equal(RoomTransitionOutcome.Waiting, cc.SetPlayerReadyForRoom(1, "Goat", 1, 0, ready: true, totalPlayers: 2));
+            Assert.Equal(1, cc.RoomInitiatorId);
         }
 
         [Fact]
@@ -146,23 +141,18 @@ namespace GoatOverIP.Tests
         }
 
         [Fact]
-        public void TempleCoordinator_ProposalAcceptDeclineAndExpiry()
+        public void TempleCoordinator_NobodyGoesWithoutAnAnswer()
         {
             TempleCoordinator tc = new TempleCoordinator();
-            PendingTempleProposal prop = tc.CreateProposal(0, "Lamb", nowSeconds: 50.0);
-            Assert.NotNull(tc.ActiveProposal);
-            Assert.Equal("Lamb", prop.ProposerName);
-            Assert.False(tc.CheckExpired(70.0));
-
+            PendingTempleProposal door = tc.CreateProposal(0, "Lamb", atDoor: true);
+            Assert.True(door.AtDoor);
+            Assert.Equal("Lamb", door.ProposerName);
             Assert.Equal(CrusadeProposalOutcome.Ignored, tc.HandleResponse(999, accepted: true));
-            Assert.Equal(CrusadeProposalOutcome.Accepted, tc.HandleResponse(prop.ProposalId, accepted: true));
+            Assert.Equal(CrusadeProposalOutcome.Accepted, tc.HandleResponse(door.ProposalId, accepted: true));
             Assert.Null(tc.ActiveProposal);
 
-            PendingTempleProposal prop2 = tc.CreateProposal(1, "Goat", nowSeconds: 100.0);
-            Assert.Equal(CrusadeProposalOutcome.Declined, tc.HandleResponse(prop2.ProposalId, accepted: false));
-
-            tc.CreateProposal(0, "Lamb", nowSeconds: 200.0);
-            Assert.True(tc.CheckExpired(235.0));
+            PendingTempleProposal altar = tc.CreateProposal(1, "Goat", atDoor: false);
+            Assert.Equal(CrusadeProposalOutcome.Declined, tc.HandleResponse(altar.ProposalId, accepted: false));
             Assert.Null(tc.ActiveProposal);
         }
     }

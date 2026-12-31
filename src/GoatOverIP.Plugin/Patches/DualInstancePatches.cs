@@ -1,6 +1,9 @@
+using System.Collections;
 using System.IO;
 using FMOD;
 using HarmonyLib;
+using I2.Loc;
+using MMTools;
 using src.Utilities;
 using UnityEngine;
 
@@ -24,6 +27,20 @@ namespace GoatOverIP.Plugin.Patches
         private static void SilenceMaster(ref float volume)
         {
             if (Plugin.Options?.Muted == true) volume = 0;
+        }
+
+        // Automated launches go straight to the menu instead of playing 20 seconds of logos.
+        [HarmonyPostfix, HarmonyPatch(typeof(LoadMainMenu), "RunSplashScreens")]
+        private static void SkipLogos(ref IEnumerator __result)
+        {
+            if (Plugin.Options?.AutoStart == true) __result = OpenMenu();
+        }
+
+        private static IEnumerator OpenMenu()
+        {
+            yield return new WaitForEndOfFrame();
+            LocalizationManager.SetupFonts();
+            MMTransition.Play(MMTransition.TransitionType.ChangeSceneAutoResume, MMTransition.Effect.BlackFade, "Main Menu", 1f, "", null);
         }
 
         // Both vanilla processes otherwise open the same exclusive StreamWriter.

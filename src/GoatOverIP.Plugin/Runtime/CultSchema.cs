@@ -115,6 +115,8 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 string name = field.Name;
                 if ((name.StartsWith("PLAYER_") || name.StartsWith("COOP_PLAYER_")) && !SharedPlayerFields.Contains(name)) continue;
+                // Resource rooms of a crusade: every machine has its own records, see StructureSyncService.SavedLocations.
+                if (field.Name.StartsWith("Dungeon_", StringComparison.Ordinal) && field.FieldType == typeof(List<StructuresData>)) continue;
                 if (field.FieldType == typeof(List<StructuresData>))
                 {
                     StructureFields.Add(field);

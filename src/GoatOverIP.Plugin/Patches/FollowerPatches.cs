@@ -9,6 +9,28 @@ using UnityEngine;
 
 namespace GoatOverIP.Plugin.Patches
 {
+    // Followers turn to "the player", which is whoever sits at this machine. Both games show them turned to the same one: the nearer,
+    // and the Lamb when it makes no difference. A follower this player is talking to keeps looking at them.
+    [HarmonyPatch(typeof(Follower), nameof(Follower.FacePosition))]
+    internal static class FollowerFacingPatch
+    {
+        private static void Prefix(Follower __instance, ref Vector3 positionToFace)
+        {
+            PlayerFarming own = PlayerFarming.Instance;
+            if (own == null || PlayerFarming.players.Count < 2 || positionToFace != own.transform.position || __instance.Brain?.Info == null ||
+                Plugin.Runtime?.Session?.IsActive != true || Plugin.Runtime.FollowerSync.DrivesLocally(__instance.Brain.Info.ID)) return;
+            float nearest = float.PositiveInfinity;
+            foreach (PlayerFarming player in PlayerFarming.players)
+            {
+                if (player == null || !player.gameObject.activeInHierarchy) continue;
+                float distance = Vector2.Distance(player.transform.position, __instance.transform.position) - (player.isLamb ? 0.5f : 0f);
+                if (distance >= nearest) continue;
+                nearest = distance;
+                positionToFace = player.transform.position;
+            }
+        }
+    }
+
     // Newcomers waiting in the cult.
     [HarmonyPatch]
     internal static class NewcomerPatches

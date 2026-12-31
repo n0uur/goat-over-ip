@@ -111,6 +111,8 @@ namespace GoatOverIP.Plugin.Patches
                 [typeof(EnemyTentacleMonster)] = new[] { "Die" },
                 [typeof(MiniBossManager)] = new[] { "IntroRoutine", "RevealRoutine" },
                 [typeof(OtherMinibossManager)] = new[] { "IntroRoutine", "RevealRoutine" },
+                [typeof(DungeonLeaderMechanics)] = CutsceneSyncService.LeaderIntros,
+                [typeof(Interaction_PlayerDebuff)] = new[] { "DebuffIE" },
                 [typeof(DeathCatRoomManager)] = new[] { "PlayRoutine", "ConversationCompleted" },
                 [typeof(MysticShopKeeperManager)] = new[] { "PlayRoutine", "ConversationCompleted" },
                 [typeof(YngyaRoomManager)] = new[] { "PlayRoutine", "ConversationCompleted" },

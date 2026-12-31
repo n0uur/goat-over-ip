@@ -77,13 +77,11 @@ namespace GoatOverIP.Tests
         public void CancelFromAnotherExitCannotCancelTheCurrentDoor()
         {
             CrusadeCoordinator coordinator = new CrusadeCoordinator();
-            coordinator.SetPlayerReadyForRoom(0, "Lamb", 1, 0, true, 2, 0, out _);
-            coordinator.SetPlayerReadyForRoom(0, "Lamb", 0, 1, true, 2, 1, out _);
+            coordinator.SetPlayerReadyForRoom(0, "Lamb", 1, 0, true, 2);
+            coordinator.SetPlayerReadyForRoom(0, "Lamb", 0, 1, true, 2);
 
-            Assert.Equal(RoomTransitionOutcome.None,
-                coordinator.SetPlayerReadyForRoom(0, "Lamb", 1, 0, false, 2, 2, out _));
-            Assert.Equal(RoomTransitionOutcome.CommitNow,
-                coordinator.SetPlayerReadyForRoom(1, "Goat", 0, 1, true, 2, 2.1, out _));
+            Assert.Equal(RoomTransitionOutcome.None, coordinator.SetPlayerReadyForRoom(0, "Lamb", 1, 0, false, 2));
+            Assert.Equal(RoomTransitionOutcome.CommitNow, coordinator.SetPlayerReadyForRoom(1, "Goat", 0, 1, true, 2));
         }
     }
 }

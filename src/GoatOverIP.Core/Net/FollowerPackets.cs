@@ -133,7 +133,10 @@ namespace GoatOverIP.Core.Net
         MissionaryComplete = 4,
         AutoInteract = 8,
         LightningIncoming = 16,
-        Fighting = 32
+        Fighting = 32,
+        // Which way a follower who stands still is turned. Neither while no body is there to tell.
+        FacesLeft = 64,
+        FacesRight = 128
     }
 
     // What a host follower is doing, as far as a player who walks up to them can tell.

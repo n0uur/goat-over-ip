@@ -17,6 +17,7 @@ Play **Cult of the Lamb** online with a friend — no split screen, no Steam Rem
 - **Your own camera & freedom around camp** — Walk around the cult independently instead of being tethered together. Open your own menus without freezing your partner; the world only pauses when you both pause.
 - **One shared cult** — Indoctrinate different newcomers side by side, construct buildings, gather resources, and manage followers together. Everything saves on the host's PC.
 - **Crusade together** — Ready up at any dungeon gate to head in with matching rooms, props, and loot. Pick your own weapons and curses, fight side by side, revive each other if knocked out, and move between rooms together (or trigger a 3-second pull countdown).
+- **Decide together** — When one of you opens a choice of two tarot cards, both of you see it. The one who opened it chooses, and the other can press left or right to ask for a card. Weapons, curses and relics one of you looks at also show up on the other screen, without stopping anyone.
 - **Split up across locations** — Visit the Temple or overworld hubs (Pilgrim's Passage, Lonely Shack, Spore Grotto, etc.) on your own, use **Warp to Partner** outside combat, or send a quick **Join Temple** prompt when starting a Sermon or Ritual.
 - **Drop in mid-crusade & quick Resync** — If your friend joins late or gets disconnected during a run, they can jump straight into your active dungeon room with the map already uncovered. If anything ever looks out of sync, hit **Resync** in the `F8` menu without reloading the whole game.
 - **Easy Steam Friends invites (or Direct IP)** — Invite a friend through the Steam overlay with zero port forwarding, or connect over LAN / Tailscale / Direct IP.
@@ -33,6 +34,14 @@ Both players need **BepInEx 5.4.23.6 (x64)** and the `GoatOverIP` plugin folder 
   - `GoatOverIP.Plugin.dll`
   - `GoatOverIP.Core.dll`
   - `LiteNetLib.dll`
+
+#### On a Mac
+1. Extract `GoatOverIP-v0.1.0-alpha-macOS.zip` right next to `Cult Of The Lamb.app`.
+2. In Steam, open the game's **Properties → Launch Options** and enter the full path to the script in quotes, followed by `%command%`:
+   `"/Users/YOU/Library/Application Support/Steam/steamapps/common/Cult of the Lamb/run_bepinex.sh" %command%`
+3. Launch the game. On most Mac keyboards the menu key is **`fn` + `F8`**.
+
+On Apple Silicon, the automated two-player trial ran over local UDP up to the first boss, then stalled because the boss kill was never recorded. Steam lobbies, Mac-with-Windows play and Intel Macs have not been tested.
 
 ### 2. Connect via Steam Friends *(recommended — no port forwarding)*
 1. **Host:** Launch Cult of the Lamb through Steam, load your save into your cult (or a hub), press **`F8`**, stay on the **`Steam Friends/P2P`** tab, and click **`Host Steam Lobby (Friends)`**.
@@ -81,6 +90,18 @@ Because this is an early alpha, here's an honest breakdown of what we've actuall
 
 ---
 
+## To Do
+
+- **Prompts for both players.** As in local co-op, whoever stands at something first (a follower, a shop, "Convert") keeps its prompt, and the partner sees nothing. Online that looks like a bug. Instead:
+  - both players see the prompt when they are close enough;
+  - the first press claims it, and the host decides who was first, so nothing is bought or converted twice;
+  - meanwhile the partner sees "Lamb is using this" (or Goat);
+  - afterwards both get the prompt back, if the thing can still be used;
+  - for hold-to-confirm actions the claim starts with holding and ends with letting go.
+  - Test: both press at the same moment on a follower, a shop and "Convert".
+
+---
+
 ## Building & Testing From Source (For Developers)
 
 Requires the .NET SDK and a local Steam install of Cult of the Lamb with BepInEx 5. Override the game path with `-p:GameDir="..."` if your install isn't at the default location.
@@ -100,5 +121,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test-coop.ps1
 # Package a ready-to-extract zip for a friend in dist/
 powershell -ExecutionPolicy Bypass -File .\scripts\package-for-friend.ps1
 ```
+
+On macOS, `scripts/package-mac.sh` builds against the Mac game, downloads BepInEx for macOS, and writes `dist/GoatOverIP-v0.1.0-alpha-macOS.zip`. It does not change the game folder. The PowerShell scripts are Windows-only.
 
 Dual-instance launches are muted automatically (normal Steam launches keep your audio settings). The automated trial uses a temporary test plugin (`tests/Live`) that is never bundled into the friend zip, disables local input in the two test windows, writes logs to `logs/trial-*`, and exercises the *Tested live* steps over local UDP.

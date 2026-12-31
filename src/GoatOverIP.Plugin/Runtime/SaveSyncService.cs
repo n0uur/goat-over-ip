@@ -46,12 +46,16 @@ namespace GoatOverIP.Plugin.Runtime
             return bytes;
         }
 
+        /// <summary>This guest is about to appear in the cult for the first time. The Lamb it finds there never left.</summary>
+        internal bool JoinsAtHome { get; set; }
+
         public bool ApplyClientDataManagerSnapshot(byte[] rawMessagePackBytes, FollowerLocation hostLocation, string hostSceneName, Action onSceneReady)
         {
             try
             {
                 IsApplyingSnapshot = true;
                 PendingWorldLoad = true;
+                JoinsAtHome = hostSceneName == "Base Biome 1";
 
                 int metaLength = BitConverter.ToInt32(rawMessagePackBytes, 0);
                 if (metaLength < 0 || metaLength > rawMessagePackBytes.Length - 4) throw new System.IO.InvalidDataException("Snapshot");

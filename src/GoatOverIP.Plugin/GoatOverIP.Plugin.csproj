@@ -7,9 +7,11 @@
     <RootNamespace>GoatOverIP.Plugin</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <GameDir Condition="'$(GameDir)'=='' And $([MSBuild]::IsOSPlatform('OSX'))">$(HOME)/Library/Application Support/Steam/steamapps/common/Cult of the Lamb</GameDir>
     <GameDir Condition="'$(GameDir)'==''">P:\SteamLibrary\steamapps\common\Cult of the Lamb</GameDir>
-    <ManagedDir>$(GameDir)\Cult Of The Lamb_Data\Managed</ManagedDir>
-    <BepInExCoreDir>$(GameDir)\BepInEx\core</BepInExCoreDir>
+    <ManagedDir Condition="'$(ManagedDir)'=='' And $([MSBuild]::IsOSPlatform('OSX'))">$(GameDir)/Cult Of The Lamb.app/Contents/Resources/Data/Managed</ManagedDir>
+    <ManagedDir Condition="'$(ManagedDir)'==''">$(GameDir)\Cult Of The Lamb_Data\Managed</ManagedDir>
+    <BepInExCoreDir Condition="'$(BepInExCoreDir)'==''">$(GameDir)\BepInEx\core</BepInExCoreDir>
     <DeployDir>$(GameDir)\BepInEx\plugins\GoatOverIP</DeployDir>
   </PropertyGroup>
 
@@ -147,7 +149,7 @@
     </Reference>
   </ItemGroup>
 
-  <Target Name="DeployToBepInEx" AfterTargets="Build" Condition="Exists('$(GameDir)')">
+  <Target Name="DeployToBepInEx" AfterTargets="Build" Condition="Exists('$(GameDir)\BepInEx\core')">
     <MakeDir Directories="$(DeployDir)" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(DeployDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(TargetDir)GoatOverIP.Core.dll" DestinationFolder="$(DeployDir)" SkipUnchangedFiles="true" />

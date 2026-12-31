@@ -125,11 +125,13 @@ namespace GoatOverIP.Plugin.Runtime
             int count = r.ReadInt32();
             if (count <= 0 || count > MaxRooms) throw new InvalidDataException("Floor plan");
 
-            foreach (BiomeRoom room in biome.Rooms) room.Clear();
+            // The game makes these once per run and keeps them, so the host's later floors no longer list them. A client that
+            // joined on such a floor has just planned its own and needs them: without the first two nobody can die here.
+            List<BiomeRoom> once = biome.Rooms.FindAll(room => room.IsRespawnRoom || room.IsDeathCatRoom || room.IsYngyaRoom);
+            foreach (BiomeRoom room in biome.Rooms) if (!once.Contains(room)) room.Clear();
             var rooms = new List<BiomeRoom>(count);
             var doors = new List<(byte Type, bool Leads)[]>(count);
             biome.LoreTotemRooms.Clear();
-            AccessTools.PropertySetter(typeof(BiomeGenerator), nameof(BiomeGenerator.RespawnRoom)).Invoke(biome, new object[] { null });
             for (int i = 0; i < count; i++)
             {
                 int x = r.ReadInt32(), y = r.ReadInt32(), seed = r.ReadInt32(), distance = r.ReadInt32();
@@ -158,6 +160,12 @@ namespace GoatOverIP.Plugin.Runtime
                 var sides = new (byte, bool)[4];
                 for (int side = 0; side < 4; side++) sides[side] = (r.ReadByte(), r.ReadBool());
                 doors.Add(sides);
+            }
+            foreach (BiomeRoom room in once)
+            {
+                if (rooms.Exists(r2 => r2.IsRespawnRoom == room.IsRespawnRoom && r2.IsDeathCatRoom == room.IsDeathCatRoom && r2.IsYngyaRoom == room.IsYngyaRoom))
+                    room.Clear();
+                else rooms.Add(room);
             }
             for (int i = 0; i < count; i++)
             {

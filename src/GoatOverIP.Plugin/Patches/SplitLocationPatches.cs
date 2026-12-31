@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using GoatOverIP.Core.Net;
@@ -45,6 +46,17 @@ namespace GoatOverIP.Plugin.Patches
             private static bool Prefix(Collider2D __0) => __0 == null || LocalMayEnter(__0.gameObject);
         }
 
+        [HarmonyPrefix, HarmonyPriority(Priority.Low)]
+        [HarmonyPatch(typeof(EnterBuilding), "OnTriggerEnter2D")]
+        private static bool TempleDoor(EnterBuilding __instance, Collider2D collision, bool ____doorInitialized, bool ____triggered, bool __runOriginal)
+        {
+            if (!__runOriginal || __instance.Destination != FollowerLocation.Church || collision == null || !____doorInitialized || ____triggered) return true;
+            PlayerFarming player = collision.GetComponent<PlayerFarming>();
+            // Native ignores these visits itself.
+            if (player == null || player.state.CURRENT_STATE == StateMachine.State.InActive || PlayerFarming.IsAnyPlayerCarryingBody()) return true;
+            return Plugin.Runtime?.SplitLocationSync?.BeforeTempleDoor(__instance, collision) ?? true;
+        }
+
         [HarmonyPatch]
         private static class PrivateChainDoorPatch
         {
@@ -55,6 +67,32 @@ namespace GoatOverIP.Plugin.Patches
             }
 
             private static bool Prefix(Collision2D __0) => __0 == null || LocalMayEnter(__0.gameObject);
+        }
+
+        // Every time the cult is loaded the Lamb rises from the circle, back from a crusade. A guest who joins would see that first,
+        // although the host's Lamb has been here all along, and then the Lamb summoning the Goat.
+        [HarmonyPrefix, HarmonyPatch(typeof(Interaction_BaseTeleporter), nameof(Interaction_BaseTeleporter.TeleportIn))]
+        private static bool TeleportIn(Interaction_BaseTeleporter __instance)
+        {
+            MultiplayerRuntime runtime = Plugin.Runtime;
+            if (runtime?.SaveSync == null || !runtime.SaveSync.JoinsAtHome) return true;
+            runtime.SaveSync.JoinsAtHome = false;
+            if (!runtime.Session.IsClient) return true;
+            __instance.StartCoroutine(AppearAtHome());
+            return false;
+        }
+
+        // What the native routine leaves behind, without the show and the questions, which are the host's.
+        private static IEnumerator AppearAtHome()
+        {
+            ObjectPool.CreatePool(FollowerManager.RecruitPrefab, 3);
+            yield return new WaitForEndOfFrame();
+            foreach (PlayerFarming player in PlayerFarming.players) player.state.CURRENT_STATE = StateMachine.State.Idle;
+            if (PlayerFarming.Instance != null) GameManager.GetInstance().CameraSnapToPosition(PlayerFarming.Instance.transform.position);
+            GameManager.GetInstance().AddPlayerToCamera();
+            HUD_Manager.Instance.Show(0);
+            if (CompanionBaseArea.AllCompanions.Count == 0) CompanionBaseArea.SpawnCompanionGhosts();
+            Interaction_BaseTeleporter.OnPlayerTeleportedIn?.Invoke();
         }
 
         // Remote avatar never triggers local Base Teleporter.

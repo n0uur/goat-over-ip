@@ -40,8 +40,7 @@ namespace GoatOverIP.Core.Session
                 case PacketType.StructureRemoved:
                 case PacketType.FollowerBatchSync:
                 case PacketType.CrusadeStart:
-                case PacketType.RoomTransitionCountdown:
-                case PacketType.AdventureMapChoice:
+                case PacketType.RoomTransitionWait:
                 case PacketType.RoomTransitionCommit:
                 case PacketType.FloorPlan:
                 case PacketType.EnemyBatchSync:

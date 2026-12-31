@@ -257,6 +257,12 @@ namespace GoatOverIP.Plugin.Runtime
                 if (part.Transform == null) continue;
                 PoseFields fields = part.Touched;
                 if (part.Colliders.Length > 0) fields |= PoseFields.State;
+                // Some hide in the very moment they appear, before anybody watches them: unseen, high above the ground.
+                if (part.Renderer != null)
+                {
+                    fields |= PoseFields.State;
+                    if (!part.Animated && part.Transform != Root) fields |= PoseFields.Position | PoseFields.Scale;
+                }
                 if (!sinceSpawn)
                 {
                     fields |= PoseFields.State;

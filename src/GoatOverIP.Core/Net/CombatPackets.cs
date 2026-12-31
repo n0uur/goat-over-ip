@@ -94,35 +94,36 @@ namespace GoatOverIP.Core.Net
         }
     }
 
-    public struct RoomTransitionCountdownPacket
+    public struct RoomWaitPacket
     {
         public bool Active;
         public RoomVisit Visit;
         public RoomExit Exit;
         public int TargetX => Exit.TargetX;
         public int TargetY => Exit.TargetY;
-        public float RemainingSeconds;
+        /// <summary>Who stands at the door. When nobody waits any more: who ended it.</summary>
+        public byte PlayerId;
         public string InitiatorName;
 
         public byte[] Serialize()
         {
-            NetWriter w = new NetWriter(PacketType.RoomTransitionCountdown, 64);
+            NetWriter w = new NetWriter(PacketType.RoomTransitionWait, 64);
             w.WriteBool(Active);
             Visit.WriteTo(w);
             Exit.WriteTo(w);
-            w.WriteSingle(RemainingSeconds);
+            w.WriteByte(PlayerId);
             w.WriteString(InitiatorName ?? string.Empty);
             return w.ToArray();
         }
 
-        public static RoomTransitionCountdownPacket Deserialize(NetReader r)
+        public static RoomWaitPacket Deserialize(NetReader r)
         {
-            return new RoomTransitionCountdownPacket
+            return new RoomWaitPacket
             {
                 Active = r.ReadBool(),
                 Visit = RoomVisit.ReadFrom(r),
                 Exit = RoomExit.ReadFrom(r),
-                RemainingSeconds = r.ReadSingle(),
+                PlayerId = r.ReadByte(),
                 InitiatorName = r.ReadString()
             };
         }

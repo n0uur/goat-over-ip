@@ -36,6 +36,7 @@ namespace GoatOverIP.Plugin.Runtime
             public bool Mine;
             /// <summary>The partner's game spawns the real one.</summary>
             public bool Phantom;
+            public Vector3 Scale;
             public bool FliesToPlayer;
             public bool Recycled;
             public bool Claimed;
@@ -48,6 +49,9 @@ namespace GoatOverIP.Plugin.Runtime
             public bool Departing;
             public float DepartUntil;
             public LootNative.PickUpSettings Settings;
+            /// <summary>Switched off while the item waits at a player.</summary>
+            public List<Renderer> Unseen;
+            public float UnseenUntil;
 
             public bool IsHere => Obj != null && Obj.activeInHierarchy;
         }
@@ -327,6 +331,7 @@ namespace GoatOverIP.Plugin.Runtime
                 Phantom = PartnerSpawnsThis || SpawnsRelicLoot(body)
             };
             // Native spawners go on configuring what they get back, so it has to exist until they are done.
+            entry.Scale = obj.transform.localScale;
             if (entry.Phantom && body != null) obj.transform.localScale = Vector3.zero;
             _byObject[obj] = entry;
             _fresh.Add(entry);
@@ -371,10 +376,20 @@ namespace GoatOverIP.Plugin.Runtime
                 if (entry.Frame == frame) continue;
                 _fresh.RemoveAt(i--);
                 if (entry.Recycled || entry.Consumed || entry.Obj == null) Drop(entry);
+                else if (entry.Phantom && IsPartOfRoom(entry))
+                {
+                    entry.Obj.transform.localScale = entry.Scale;
+                    Untrack(entry);
+                }
                 else if (entry.Phantom) Discard(entry);
                 else if (entry.Id == 0) Announce(entry);
             }
         }
+
+        // Nobody dropped it: it came with the room, such as the free cards on their table, and was only switched on now. Each game has
+        // its own, and the partner never sends one (see Announce). Loose drops pay by themselves, so those never stay twice. Asked a frame later, when a dropped one is known to its pool.
+        private static bool IsPartOfRoom(Entry entry) =>
+            entry.Body != null && entry.Obj.GetComponent<Interaction>() != null && !ObjectPool.IsSpawned(entry.Obj);
 
         /// <summary>Gives the item its id and queues it for the partner. False when it only means something to this game.</summary>
         private bool Announce(Entry entry)
@@ -615,6 +630,24 @@ namespace GoatOverIP.Plugin.Runtime
             if (entry.Body == null) return;
             entry.Body.CanBePickedUp = false;
             entry.ResumeAt = Time.unscaledTime + PauseSeconds;
+            // It has reached a player and only waits for the word who gets it. Its magnet goes on meanwhile and would swing it
+            // to and fro around them, so it is gone from sight, as after a normal pickup.
+            entry.UnseenUntil = entry.ResumeAt + PauseSeconds;
+            if (entry.Unseen != null || entry.Body.child == null) return;
+            entry.Unseen = new List<Renderer>();
+            foreach (Renderer part in entry.Body.GetComponentsInChildren<Renderer>(false))
+            {
+                part.forceRenderingOff = true;
+                entry.Unseen.Add(part);
+            }
+        }
+
+        // The other one got it, nobody did, or the object goes back to the pool.
+        private static void Show(Entry entry)
+        {
+            if (entry.Unseen == null) return;
+            foreach (Renderer part in entry.Unseen) if (part != null) part.forceRenderingOff = false;
+            entry.Unseen = null;
         }
 
         /// <summary>True when the local player may have it right now. The client has to ask first and collects when the answer arrives.</summary>
@@ -760,8 +793,12 @@ namespace GoatOverIP.Plugin.Runtime
 
         private void Depart(Entry entry)
         {
+            // One that waited at the partner is already where it would fly to.
+            bool arrived = entry.Unseen != null && AvatarIsHere && entry.IsHere &&
+                Vector2.Distance(entry.Obj.transform.position, Avatar.transform.position) < 1f;
             entry.Consumed = true;
             entry.Claimed = false;
+            Show(entry);
             if (!entry.IsHere)
             {
                 Discard(entry);
@@ -773,7 +810,7 @@ namespace GoatOverIP.Plugin.Runtime
                 Discard(entry);
                 return;
             }
-            if (entry.Interaction != null || !AvatarIsHere || !entry.Body.enabled)
+            if (arrived || entry.Interaction != null || !AvatarIsHere || !entry.Body.enabled)
             {
                 FinishDeparture(entry);
                 return;
@@ -814,7 +851,7 @@ namespace GoatOverIP.Plugin.Runtime
             _work.Clear();
             foreach (Entry entry in _byId.Values)
             {
-                if (entry.Departing || entry.ResumeAt > 0f || entry.HeldSince > 0f || sweep && entry.Obj is object) _work.Add(entry);
+                if (entry.Departing || entry.ResumeAt > 0f || entry.HeldSince > 0f || entry.Unseen != null || sweep && entry.Obj is object) _work.Add(entry);
             }
             for (int i = 0; i < _work.Count; i++)
             {
@@ -834,6 +871,7 @@ namespace GoatOverIP.Plugin.Runtime
                     entry.ResumeAt = 0f;
                     if (entry.Body != null && !entry.Consumed) entry.Body.CanBePickedUp = true;
                 }
+                if (entry.Unseen != null && now > entry.UnseenUntil) Show(entry);
                 if (entry.HeldSince <= 0f || entry.Consumed) continue;
                 if (now - entry.HeldAt > LootRules.YieldSeconds)
                 {
@@ -879,6 +917,7 @@ namespace GoatOverIP.Plugin.Runtime
 
         private void Detach(Entry entry)
         {
+            Show(entry);
             if (entry.Obj is object) _byObject.Remove(entry.Obj);
             entry.Obj = null;
             entry.Body = null;
@@ -892,6 +931,7 @@ namespace GoatOverIP.Plugin.Runtime
 
         private void Drop(Entry entry)
         {
+            Show(entry);
             _fresh.Remove(entry);
             _outbox.Remove(entry);
             if (entry.Id != 0) _byId.Remove(entry.Id);
@@ -907,6 +947,7 @@ namespace GoatOverIP.Plugin.Runtime
         /// <summary>Removes the object without anybody collecting it.</summary>
         private void Discard(Entry entry)
         {
+            Show(entry);
             entry.Consumed = true;
             GameObject obj = entry.Obj;
             if (obj != null)

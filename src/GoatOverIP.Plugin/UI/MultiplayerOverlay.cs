@@ -257,93 +257,50 @@ namespace GoatOverIP.Plugin.UI
         {
             if (!_runtime.Session.IsActive) return;
 
-            // 1. Temple Ceremony Ready/Pull Banner (Q8=B, Q13=A)
-            PendingTempleProposal templeProp = _runtime.SplitLocationSync?.Temple?.ActiveProposal;
-            if (templeProp != null)
+            byte me = _runtime.Session.LocalPlayerId;
+            string partner = _runtime.Session.GetPrimaryRemote()?.Name ?? "your partner";
+
+            SplitLocationSyncService places = _runtime.SplitLocationSync;
+            PendingTempleProposal temple = places?.Temple?.ActiveProposal;
+            if (temple != null)
             {
-                bool isLocal = templeProp.ProposerPlayerId == _runtime.Session.LocalPlayerId;
-                Rect banner = new Rect((Screen.width - 430f) * 0.5f, 60f, 430f, 68f);
-                GUILayout.BeginArea(banner, _boxStyle);
-                if (isLocal)
-                {
-                    GUILayout.Label("Waiting for partner to join Temple Ceremony...", _titleStyle);
-                    if (GUILayout.Button("Cancel"))
-                    {
-                        _runtime.SplitLocationSync.RespondToTempleProposal(accepted: false);
-                    }
-                }
+                if (temple.ProposerPlayerId == me)
+                    DrawWait(temple.AtDoor ? $"Waiting for {partner} at the Temple door" : $"Waiting for {partner} to come to the Temple", "Stop waiting", null,
+                        () => places.RespondToTempleProposal(accepted: false));
                 else
-                {
-                    GUILayout.Label($"{templeProp.ProposerName} is starting a Temple Ceremony!", _titleStyle);
-                    GUILayout.BeginHorizontal();
-                    if (GUILayout.Button("Join Temple"))
-                    {
-                        _runtime.SplitLocationSync.RespondToTempleProposal(accepted: true);
-                    }
-                    if (GUILayout.Button("Decline"))
-                    {
-                        _runtime.SplitLocationSync.RespondToTempleProposal(accepted: false);
-                    }
-                    GUILayout.EndHorizontal();
-                }
-                GUILayout.EndArea();
+                    DrawWait(temple.AtDoor ? $"{temple.ProposerName} is waiting at the Temple door. Meet there to go in." : $"{temple.ProposerName} wants to hold a ceremony",
+                        "Decline", temple.AtDoor ? null : "Go to the Temple", () => places.RespondToTempleProposal(accepted: false),
+                        () => places.RespondToTempleProposal(accepted: true));
                 return;
             }
 
-            if (_runtime.CrusadeSync == null) return;
-
-            // 2. Crusade Ready-Up Proposal Banner (Q7-1A)
-            PendingCrusadeProposal prop = _runtime.CrusadeSync.Coordinator.ActiveProposal;
-            if (prop != null)
+            CrusadeSyncService crusade = _runtime.CrusadeSync;
+            if (crusade == null) return;
+            PendingCrusadeProposal gate = crusade.Coordinator.ActiveProposal;
+            if (gate != null)
             {
-                bool isLocalProposer = prop.ProposerPlayerId == _runtime.Session.LocalPlayerId;
-                Rect banner = new Rect((Screen.width - 420f) * 0.5f, 60f, 420f, 68f);
-                GUILayout.BeginArea(banner, _boxStyle);
-                if (isLocalProposer)
-                {
-                    GUILayout.Label($"Waiting for partner to accept Crusade ({(FollowerLocation)prop.Location})...", _titleStyle);
-                    if (GUILayout.Button("Cancel Proposal"))
-                    {
-                        _runtime.CrusadeSync.RespondToActiveProposal(accepted: false);
-                    }
-                }
-                else
-                {
-                    GUILayout.Label($"{prop.ProposerName} wants to start a Crusade in {(FollowerLocation)prop.Location}", _titleStyle);
-                    GUILayout.BeginHorizontal();
-                    if (GUILayout.Button("Accept Crusade"))
-                    {
-                        _runtime.CrusadeSync.RespondToActiveProposal(accepted: true);
-                    }
-                    if (GUILayout.Button("Decline"))
-                    {
-                        _runtime.CrusadeSync.RespondToActiveProposal(accepted: false);
-                    }
-                    GUILayout.EndHorizontal();
-                }
-                GUILayout.EndArea();
+                bool mine = gate.ProposerPlayerId == me;
+                DrawWait(mine ? $"Waiting for {partner} at the crusade gate" : $"{gate.ProposerName} is waiting at the crusade gate. Meet there to go.",
+                    mine ? "Stop waiting" : "Decline", null, () => crusade.RespondToActiveProposal(accepted: false));
                 return;
             }
 
-            // 3. Room Transition 3s Pull Countdown Banner (Q7-2A)
-            RoomTransitionCountdownPacket roomCd = _runtime.CrusadeSync.ActiveRoomCountdown;
-            if (roomCd.Active)
-            {
-                Rect banner = new Rect((Screen.width - 380f) * 0.5f, 60f, 380f, 64f);
-                GUILayout.BeginArea(banner, _boxStyle);
-                GUILayout.Label($"Next room in {roomCd.RemainingSeconds:0.0}s ({roomCd.InitiatorName})", _titleStyle);
-                GUILayout.BeginHorizontal();
-                if (GUILayout.Button("Ready Now"))
-                {
-                    _runtime.CrusadeSync.ConfirmLocalReadyForPendingRoom();
-                }
-                if (GUILayout.Button("Cancel"))
-                {
-                    _runtime.CrusadeSync.CancelLocalRoomReady();
-                }
-                GUILayout.EndHorizontal();
-                GUILayout.EndArea();
-            }
+            RoomWaitPacket door = crusade.ActiveRoomWait;
+            if (!door.Active) return;
+            string side = ((Door.Direction)door.Exit.Direction).ToString().ToLowerInvariant();
+            if (door.PlayerId == me) DrawWait($"Waiting for {partner} at the {side} door", "Stop waiting", null, crusade.DeclineRoom);
+            else DrawWait($"{door.InitiatorName} is waiting at the {side} door. Meet there to go on.", "Decline", null, crusade.DeclineRoom);
+        }
+
+        private void DrawWait(string text, string no, string yes, System.Action onNo, System.Action onYes = null)
+        {
+            GUILayout.BeginArea(new Rect((Screen.width - 460f) * 0.5f, 60f, 460f, 68f), _boxStyle);
+            GUILayout.Label(text, _titleStyle);
+            GUILayout.BeginHorizontal();
+            if (yes != null && GUILayout.Button(yes)) onYes?.Invoke();
+            if (GUILayout.Button(no)) onNo();
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
         }
 
         private void DrawPartnerAwarenessAndPauseBanner()

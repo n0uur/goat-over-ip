@@ -2,12 +2,14 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>latest</LangVersion>
+    <GameDir Condition="'$(GameDir)'=='' And $([MSBuild]::IsOSPlatform('OSX'))">$(HOME)/Library/Application Support/Steam/steamapps/common/Cult of the Lamb</GameDir>
     <GameDir Condition="'$(GameDir)'==''">P:\SteamLibrary\steamapps\common\Cult of the Lamb</GameDir>
-    <ManagedDir>$(GameDir)\Cult Of The Lamb_Data\Managed</ManagedDir>
+    <ManagedDir Condition="'$(ManagedDir)'=='' And $([MSBuild]::IsOSPlatform('OSX'))">$(GameDir)/Cult Of The Lamb.app/Contents/Resources/Data/Managed</ManagedDir>
+    <ManagedDir Condition="'$(ManagedDir)'==''">$(GameDir)\Cult Of The Lamb_Data\Managed</ManagedDir>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/GoatOverIP.Plugin/GoatOverIP.Plugin.csproj" />
     <Reference Include="$(GameDir)\BepInEx\core\BepInEx.dll;$(GameDir)\BepInEx\core\0Harmony.dll" Private="false" />
-    <Reference Include="$(ManagedDir)\Assembly-CSharp.dll;$(ManagedDir)\Assembly-CSharp-firstpass.dll;$(ManagedDir)\UnityEngine.dll;$(ManagedDir)\UnityEngine.CoreModule.dll;$(ManagedDir)\UnityEngine.Physics2DModule.dll;$(ManagedDir)\UnityEngine.UI.dll;$(ManagedDir)\spine-unity.dll;$(ManagedDir)\Sirenix.Serialization.dll;$(ManagedDir)\Unity.TextMeshPro.dll;$(ManagedDir)\Rewired_Core.dll" Private="false" />
+    <Reference Include="$(ManagedDir)\Assembly-CSharp.dll;$(ManagedDir)\Assembly-CSharp-firstpass.dll;$(ManagedDir)\UnityEngine.dll;$(ManagedDir)\UnityEngine.CoreModule.dll;$(ManagedDir)\UnityEngine.Physics2DModule.dll;$(ManagedDir)\UnityEngine.UI.dll;$(ManagedDir)\UnityEngine.ScreenCaptureModule.dll;$(ManagedDir)\spine-unity.dll;$(ManagedDir)\Sirenix.Serialization.dll;$(ManagedDir)\Unity.TextMeshPro.dll;$(ManagedDir)\Rewired_Core.dll" Private="false" />
   </ItemGroup>
 </Project>

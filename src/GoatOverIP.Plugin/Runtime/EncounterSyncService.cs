@@ -488,6 +488,26 @@ namespace GoatOverIP.Plugin.Runtime
             return vitals;
         }
 
+        private static readonly AccessTools.FieldRef<EnemyScuttleSwiper, GameObject> AmbushTarget =
+            AccessTools.FieldRefAccess<EnemyScuttleSwiper, GameObject>("TargetObject");
+
+        // One that waits in ambush picks a player when the fight begins and then waits for that one only. On one screen both are
+        // never far apart, but here one of them could walk around below it for ever.
+        private static void WatchBothPlayers(EnemyScuttleSwiper ambusher)
+        {
+            if (!ambusher.health.invincible || ambusher.StartHidden == EnemyScuttleSwiper.StartingStates.Wandering || AmbushTarget(ambusher) == null) return;
+            Vector3 place = (ambusher.HiddenOffsetIsGlobalPosition ? Vector3.zero : ambusher.transform.position) + ambusher.HiddenOffset;
+            float nearest = float.PositiveInfinity;
+            foreach (PlayerFarming player in PlayerFarming.players)
+            {
+                if (player == null || !player.gameObject.activeInHierarchy || player.IsKnockedOut) continue;
+                float distance = Vector3.Distance(place, player.transform.position);
+                if (distance >= nearest) continue;
+                nearest = distance;
+                AmbushTarget(ambusher) = player.gameObject;
+            }
+        }
+
         private void Observe(Enemy enemy)
         {
             if (enemy.Health == null || IsPooled(enemy.Health))
@@ -495,6 +515,7 @@ namespace GoatOverIP.Plugin.Runtime
                 Forget(enemy);
                 return;
             }
+            if (enemy.Unit is EnemyScuttleSwiper ambusher) WatchBothPlayers(ambusher);
             EnemyVitals vitals = ReadVitals(enemy.Health, enemy.Unit);
             bool changed = !vitals.Equals(enemy.Vitals);
             enemy.Vitals = vitals;

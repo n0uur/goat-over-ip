@@ -178,7 +178,8 @@ namespace GoatOverIP.Plugin.Patches
         // Fills a place on the first visit. Whoever gets there first does it, and the partner receives the result.
         [HarmonyPrefix, HarmonyPatch(typeof(StructureManager), nameof(StructureManager.PlaceRubble), typeof(FollowerLocation),
             typeof(List<PlacementRegion.ResourcesAndCount>), typeof(Structures_PlacementRegion), typeof(PolygonCollider2D))]
-        private static bool PlaceRubble() => !Guest || _buyingLand || Sync?.PartnerAtSameLocation != true;
+        // Rooms of a crusade are not part of the cult: nobody sends them, and both games fill them with the same dice.
+        private static bool PlaceRubble() => !Guest || _buyingLand || MMBiomeGeneration.BiomeGenerator.Instance != null || Sync?.PartnerAtSameLocation != true;
 
         // A closed fence clears what stands inside and returns its materials. With both players at the base that must
         // happen once. The native method first finds the enclosure and then asks for its tiles again to clear them.

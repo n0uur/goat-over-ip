@@ -17,7 +17,7 @@ namespace GoatOverIP.Plugin.Runtime
     [HarmonyPatch]
     internal sealed class AdventureMapSync
     {
-        private enum ActionKind : byte { Choose, Unlock, Shuffle, Cancel, Enter }
+        private enum ActionKind : byte { Choose, Unlock, Shuffle, Cancel, Enter, Consider, Ask }
         private struct Choice
         {
             public int Seed, Step;
@@ -100,7 +100,9 @@ namespace GoatOverIP.Plugin.Runtime
             if (service?.Connected != true || service._applying) return true;
             if (service._runtime.Session.IsClient)
             {
-                service._runtime.ShowToast("The host chooses the route.");
+                service.Publish(node, ActionKind.Ask);
+                node.Punch();
+                service._runtime.ShowToast("You asked to go here. The host decides.");
                 return false;
             }
             var blueprint = node.NodeBlueprint;
@@ -108,6 +110,18 @@ namespace GoatOverIP.Plugin.Runtime
             service.Publish(node, unlock ? ActionKind.Unlock : ActionKind.Choose);
             return true;
         }
+
+        // The guest sees which place the host is thinking about.
+        [HarmonyPostfix, HarmonyPatch(typeof(UIAdventureMapOverlayController), "OnNodeSelected")]
+        private static void Consider(AdventureMapNode node)
+        {
+            var service = Active;
+            if (service?.Connected == true && service._runtime.Session.IsHost && node?.MapNode != null) service.Publish(node, ActionKind.Consider);
+        }
+
+        /// <summary>The place highlighted on this screen.</summary>
+        internal static AdventureMapNode Highlighted => MonoSingleton<src.UINavigator.UINavigatorNew>.Instance.CurrentSelectable is MMButton button && button != null
+            ? button.GetComponentInParent<AdventureMapNode>() : null;
 
         private void Publish(AdventureMapNode node, ActionKind kind)
         {
@@ -139,6 +153,8 @@ namespace GoatOverIP.Plugin.Runtime
                 };
                 return;
             }
+            // The host only takes wishes.
+            if (_runtime.Session.IsHost != (kind == ActionKind.Ask)) return;
             _pending.Enqueue(new Choice
             {
                 Kind = kind, Seed = reader.ReadInt32(), Step = reader.ReadInt32(),
@@ -228,6 +244,17 @@ namespace GoatOverIP.Plugin.Runtime
             }
             var node = _overlay.NodeFromPoint(choice.To);
             if (node == null) return;
+            if (choice.Kind == ActionKind.Consider)
+            {
+                MonoSingleton<src.UINavigator.UINavigatorNew>.Instance.NavigateToNew(node.Button);
+                return;
+            }
+            if (choice.Kind == ActionKind.Ask)
+            {
+                node.Punch();
+                _runtime.ShowToast($"{_runtime.Session.GetPrimaryRemote()?.Name ?? "Your partner"} would like to go here.");
+                return;
+            }
             if (node.MapNode.blueprint.name != choice.Blueprint)
             {
                 var blueprint = manager.DungeonConfig.nodeBlueprints.Find(b => b.name == choice.Blueprint);

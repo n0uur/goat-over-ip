@@ -21,7 +21,7 @@ namespace GoatOverIP.Plugin.Runtime
         private bool Coordinating => Doors.IsCoordinating;
 
         public CrusadeCoordinator Coordinator { get; } = new CrusadeCoordinator();
-        public RoomTransitionCountdownPacket ActiveRoomCountdown { get; private set; }
+        public RoomWaitPacket ActiveRoomWait { get; private set; }
         internal Interaction AuthorizedGate { get; private set; }
 
         private int? _pendingSeed;
@@ -40,7 +40,7 @@ namespace GoatOverIP.Plugin.Runtime
         private RoomExit _localExit;
         private Vector3? _localExitPosition;
         private RoomExit _pendingExit;
-        private float _lastCountdownBroadcast;
+        private float _lastWaitBroadcast;
         private (RoomVisit Visit, RoomExit Exit, float Expires)? _clientCommit;
 
         public CrusadeSyncService(FileLogger log, SessionState session, Action<byte[], DeliveryMode> sendToHostOrBroadcast,
@@ -62,7 +62,7 @@ namespace GoatOverIP.Plugin.Runtime
             _queuedStart = null;
             _lastRemoteProposal = 0;
             _clientCommit = null;
-            ClearRoomCountdown();
+            ClearRoomWait();
         }
 
         public void Tick()
@@ -85,14 +85,14 @@ namespace GoatOverIP.Plugin.Runtime
             double now = Time.unscaledTime;
             PendingCrusadeProposal proposal = Coordinator.ActiveProposal;
             if (proposal != null && !AtOrigin(proposal.SourceScene, proposal.SourceLocation)) Coordinator.ClearProposal();
-            if (Coordinator.CheckProposalExpired(now)) _showToast?.Invoke("Crusade ready-up timed out.");
+            TickGateWait();
             if (_expectedStart != null && (now >= _expectedStart.ExpiresAtSeconds ||
                 !AtOrigin(_expectedStart.SourceScene, _expectedStart.SourceLocation))) _expectedStart = null;
 
             if (!Doors.TryGetVisit(out RoomVisit visit))
             {
                 _clientCommit = null;
-                ClearRoomCountdown();
+                ClearRoomWait();
                 return;
             }
             if (_clientCommit is { } commit)
@@ -111,18 +111,49 @@ namespace GoatOverIP.Plugin.Runtime
             DropStaleReadiness(visit);
             CancelIfWalkedAway();
 
-            if (!_session.IsHost || !Coordinator.RoomCountdownActive) return;
+            if (!_session.IsHost || !Coordinator.RoomWaitActive) return;
             if (!Doors.PartnerAttached(visit) || MMTransition.IsPlaying || !Doors.TryFindExit(_pendingExit, requireOpen: true, out _))
             {
-                _log.Info($"[Doors] Cancelled exit countdown: door no longer available in visit {visit.Sequence}.");
-                StopCountdown(visit, _pendingExit);
+                _log.Info($"[Doors] Nobody waits any more: door no longer available in visit {visit.Sequence}.");
+                StopWait(visit, _pendingExit, _session.LocalPlayerId);
                 return;
             }
-            string initiator = Coordinator.RoomInitiatorName;
-            RoomTransitionOutcome outcome = Coordinator.TickRoomCountdown(now, out float remaining);
-            if (outcome == RoomTransitionOutcome.CommitNow) HostCommit(visit, _pendingExit);
-            else if (outcome == RoomTransitionOutcome.CountdownUpdated && now - _lastCountdownBroadcast >= 0.2f)
-                BroadcastCountdown(visit, _pendingExit, true, remaining, initiator);
+            if (now - _lastWaitBroadcast >= 1f) BroadcastWait(visit, _pendingExit, true, Coordinator.RoomInitiatorId, Coordinator.RoomInitiatorName);
+        }
+
+        // ---------------- CRUSADE GATES ----------------
+
+        private const float WalkedAway = 3.2f;
+        private Vector3 _gateTouched;
+        private bool _proposalSent;
+
+        private bool IsMine(PendingCrusadeProposal proposal) => proposal != null && proposal.ProposerPlayerId == _session.LocalPlayerId;
+
+        // Whoever comes first waits at the gate, also for a partner who still has to come to this place.
+        private void TickGateWait()
+        {
+            PendingCrusadeProposal proposal = Coordinator.ActiveProposal;
+            if (!IsMine(proposal)) return;
+            PlayerFarming player = LocalPlayer;
+            if (player != null && (player.transform.position - _gateTouched).sqrMagnitude > WalkedAway * WalkedAway)
+            {
+                RespondToActiveProposal(accepted: false);
+                return;
+            }
+            if (_proposalSent || !PartnerAtOrigin(proposal.SourceScene, proposal.SourceLocation)) return;
+            _proposalSent = true;
+            _send(new CrusadeProposalPacket
+            {
+                ProposalId = proposal.ProposalId,
+                ProposerPlayerId = proposal.ProposerPlayerId,
+                ProposerName = proposal.ProposerName,
+                Location = proposal.Location,
+                SceneName = proposal.SceneName,
+                SourceScene = proposal.SourceScene,
+                SourceLocation = proposal.SourceLocation,
+                GateKind = proposal.GateKind
+            }.Serialize(), DeliveryMode.ReliableOrdered);
+            _log.Info($"[Doors] Waiting at native gate {proposal.SceneName}/{(FollowerLocation)proposal.Location}, proposal {proposal.ProposalId}.");
         }
 
         private static bool AtOrigin(string scene, int location) => SceneManager.GetActiveScene().name == scene && (int)PlayerFarming.Location == location;
@@ -143,31 +174,21 @@ namespace GoatOverIP.Plugin.Runtime
             if (!gate.CanEnter || MMTransition.IsPlaying || _expectedStart != null) return false;
             string sourceScene = SceneManager.GetActiveScene().name;
             int sourceLocation = (int)PlayerFarming.Location;
-            if (!PartnerAtOrigin(sourceScene, sourceLocation))
+            if (Coordinator.ActiveProposal is PendingCrusadeProposal waiting)
             {
-                _showToast?.Invoke("Meet your partner at the crusade gates first.");
+                if (IsMine(waiting)) return false;
+                if (waiting.GateKind == gate.Kind && waiting.Location == (int)gate.Location && waiting.SceneName == gate.TargetScene) RespondToActiveProposal(accepted: true);
+                else _showToast?.Invoke($"{waiting.ProposerName} is waiting at another gate.");
                 return false;
             }
-            if (Coordinator.ActiveProposal != null) return false;
             PendingCrusadeProposal proposal = Coordinator.CreateProposal(_session.LocalPlayerId, _session.LocalPlayerName,
-                (int)gate.Location, gate.TargetScene, Time.unscaledTime);
+                (int)gate.Location, gate.TargetScene);
             proposal.SourceScene = sourceScene;
             proposal.SourceLocation = sourceLocation;
             proposal.GateKind = gate.Kind;
-            CrusadeProposalPacket packet = new CrusadeProposalPacket
-            {
-                ProposalId = proposal.ProposalId,
-                ProposerPlayerId = proposal.ProposerPlayerId,
-                ProposerName = proposal.ProposerName,
-                Location = proposal.Location,
-                SceneName = proposal.SceneName,
-                SourceScene = proposal.SourceScene,
-                SourceLocation = proposal.SourceLocation,
-                GateKind = proposal.GateKind
-            };
-            _send(packet.Serialize(), DeliveryMode.ReliableOrdered);
-            _showToast?.Invoke($"Waiting for partner to accept Crusade ({gate.Location})...");
-            _log.Info($"[Doors] Proposed native gate {gate.TargetScene}/{gate.Location}, proposal {proposal.ProposalId}.");
+            _gateTouched = player.transform.position;
+            _proposalSent = false;
+            TickGateWait();
             return false;
         }
 
@@ -179,6 +200,9 @@ namespace GoatOverIP.Plugin.Runtime
                 packet.ProposalId <= _lastRemoteProposal || !AtOrigin(packet.SourceScene, packet.SourceLocation) ||
                 !PartnerAtOrigin(packet.SourceScene, packet.SourceLocation)) return;
             _lastRemoteProposal = packet.ProposalId;
+            // Both arrived at the same moment: the host's counts, and this player is already there.
+            bool alreadyHere = Coordinator.ActiveProposal is PendingCrusadeProposal own && IsMine(own) && own.GateKind == packet.GateKind &&
+                own.Location == packet.Location && own.SceneName == packet.SceneName;
             if (MMTransition.IsPlaying || (_session.IsHost && Coordinator.ActiveProposal != null) || _expectedStart != null ||
                 !Doors.TryFindGate(packet.GateKind, packet.Location, packet.SceneName, out NativeGate gate) || (_session.IsHost && !gate.CanEnter)) return;
 
@@ -192,9 +216,9 @@ namespace GoatOverIP.Plugin.Runtime
                 SourceScene = packet.SourceScene,
                 SourceLocation = packet.SourceLocation,
                 GateKind = packet.GateKind,
-                ExpiresAtSeconds = Time.unscaledTime + CrusadeCoordinator.ProposalTimeoutSeconds
+                ExpiresAtSeconds = double.PositiveInfinity
             });
-            _showToast?.Invoke($"{partner.Name} wants to start a Crusade! Accept in top banner.");
+            if (alreadyHere) RespondToActiveProposal(accepted: true);
         }
 
         public void RespondToActiveProposal(bool accepted)
@@ -204,9 +228,9 @@ namespace GoatOverIP.Plugin.Runtime
             Coordinator.ClearProposal();
             if (Time.unscaledTime >= proposal.ExpiresAtSeconds || !AtOrigin(proposal.SourceScene, proposal.SourceLocation)) return;
             SendProposalResponse(proposal, accepted);
-            if (!accepted) _showToast?.Invoke(proposal.ProposerPlayerId == _session.LocalPlayerId ? "Cancelled Crusade proposal." : "Declined Crusade.");
+            if (!accepted) _showToast?.Invoke(proposal.ProposerPlayerId == _session.LocalPlayerId ? "You left the gate." : "You stay here, and so does your partner.");
             else if (_session.IsHost) LaunchGate(proposal);
-            else _expectedStart = proposal;
+            else ExpectStart(proposal);
         }
 
         private void SendProposalResponse(PendingCrusadeProposal proposal, bool accepted) =>
@@ -232,12 +256,18 @@ namespace GoatOverIP.Plugin.Runtime
                 (accepted && proposer != _session.LocalPlayerId) || !AtOrigin(proposal.SourceScene, proposal.SourceLocation)) return;
             CrusadeProposalOutcome outcome = Coordinator.HandleProposalResponse(id, accepted);
             if (outcome == CrusadeProposalOutcome.Declined)
-                _showToast?.Invoke(proposer == partner.PlayerId ? "Partner cancelled the Crusade proposal." : "Partner declined Crusade.");
+                _showToast?.Invoke(proposer == partner.PlayerId ? "Your partner left the gate." : "Your partner does not want to go. Nobody leaves.");
             else if (outcome == CrusadeProposalOutcome.Accepted)
             {
                 if (_session.IsHost) LaunchGate(proposal);
-                else _expectedStart = proposal;
+                else ExpectStart(proposal);
             }
+        }
+
+        private void ExpectStart(PendingCrusadeProposal proposal)
+        {
+            proposal.ExpiresAtSeconds = Time.unscaledTime + CrusadeCoordinator.StartTimeoutSeconds;
+            _expectedStart = proposal;
         }
 
         private void LaunchGate(PendingCrusadeProposal proposal)
@@ -524,18 +554,16 @@ namespace GoatOverIP.Plugin.Runtime
             return false;
         }
 
-        public void ConfirmLocalReadyForPendingRoom()
+        /// <summary>This player does not want to go where the partner is waiting. Nobody goes.</summary>
+        public void DeclineRoom()
         {
-            RoomTransitionCountdownPacket countdown = ActiveRoomCountdown;
-            if (!countdown.Active || !Doors.TryGetVisit(out RoomVisit visit) || !countdown.Visit.Matches(visit) ||
-                !Doors.TryFindExit(countdown.Exit, requireOpen: true, out _)) return;
-            SetLocalReady(visit, countdown.Exit, null);
+            RoomWaitPacket wait = ActiveRoomWait;
+            if (wait.Active && Doors.TryGetVisit(out RoomVisit visit) && wait.Visit.Matches(visit)) SendRoomReady(visit, wait.Exit, false);
         }
 
-        private void SetLocalReady(RoomVisit visit, RoomExit exit, Vector3? touch)
+        private void SetLocalReady(RoomVisit visit, RoomExit exit, Vector3 touch)
         {
             if (MMTransition.IsPlaying || (_session.IsHost && !Doors.PartnerAttached(visit))) return;
-            if (_exitVisit.Matches(visit) && _localExit.Matches(exit) && _localExitPosition.HasValue && !touch.HasValue) return;
             _exitVisit = visit;
             _localExit = exit;
             _localExitPosition = touch;
@@ -556,7 +584,7 @@ namespace GoatOverIP.Plugin.Runtime
         {
             if (!(_localExitPosition is Vector3 touched)) return;
             PlayerFarming player = LocalPlayer;
-            if (player == null || (player.transform.position - touched).sqrMagnitude > 10.24f) CancelLocalRoomReady();
+            if (player == null || (player.transform.position - touched).sqrMagnitude > WalkedAway * WalkedAway) CancelLocalRoomReady();
         }
 
         private void SendRoomReady(RoomVisit visit, RoomExit exit, bool ready)
@@ -585,26 +613,25 @@ namespace GoatOverIP.Plugin.Runtime
                 return;
             }
             DropStaleReadiness(visit);
-            if (Coordinator.RoomCountdownActive && !_pendingExit.Matches(exit))
+            if (Coordinator.RoomWaitActive && !_pendingExit.Matches(exit))
             {
                 if (!ready) return;
                 Coordinator.ClearRoomTransition();
             }
             _pendingExit = exit;
-            RoomTransitionOutcome outcome = Coordinator.SetPlayerReadyForRoom(player, name, exit.TargetX, exit.TargetY, ready,
-                2, Time.unscaledTime, out float remaining);
+            RoomTransitionOutcome outcome = Coordinator.SetPlayerReadyForRoom(player, name, exit.TargetX, exit.TargetY, ready, 2);
             if (outcome == RoomTransitionOutcome.CommitNow) HostCommit(visit, exit);
-            else if (outcome == RoomTransitionOutcome.Cancelled) StopCountdown(visit, exit);
-            else if (outcome == RoomTransitionOutcome.CountdownUpdated)
-                BroadcastCountdown(visit, exit, true, remaining, Coordinator.RoomInitiatorName);
+            else if (outcome == RoomTransitionOutcome.Cancelled) StopWait(visit, exit, player);
+            else if (outcome == RoomTransitionOutcome.Waiting)
+                BroadcastWait(visit, exit, true, Coordinator.RoomInitiatorId, Coordinator.RoomInitiatorName);
         }
 
         private void DropStaleReadiness(RoomVisit visit)
         {
-            if (ActiveRoomCountdown.Active && !ActiveRoomCountdown.Visit.Matches(visit))
+            if (ActiveRoomWait.Active && !ActiveRoomWait.Visit.Matches(visit))
             {
                 Coordinator.ClearRoomTransition();
-                ActiveRoomCountdown = default;
+                ActiveRoomWait = default;
             }
             if (_exitVisit.Sequence > 0 && !_exitVisit.Matches(visit))
             {
@@ -613,35 +640,43 @@ namespace GoatOverIP.Plugin.Runtime
             }
         }
 
-        private void ClearRoomCountdown()
+        private void ClearRoomWait()
         {
             Coordinator.ClearRoomTransition();
-            ActiveRoomCountdown = default;
+            ActiveRoomWait = default;
             _exitVisit = default;
             _localExitPosition = null;
         }
 
-        private void StopCountdown(RoomVisit visit, RoomExit exit)
+        private void StopWait(RoomVisit visit, RoomExit exit, byte by)
         {
-            ClearRoomCountdown();
-            BroadcastCountdown(visit, exit, false, 0, string.Empty);
+            ExplainStop(by);
+            ClearRoomWait();
+            BroadcastWait(visit, exit, false, by, string.Empty);
         }
 
-        private void BroadcastCountdown(RoomVisit visit, RoomExit exit, bool active, float remaining, string initiator)
+        // Runs before the wait is forgotten.
+        private void ExplainStop(byte by)
         {
-            _lastCountdownBroadcast = Time.unscaledTime;
-            RoomTransitionCountdownPacket packet = new RoomTransitionCountdownPacket
+            if (!ActiveRoomWait.Active || by == _session.LocalPlayerId) return;
+            _showToast?.Invoke(by == ActiveRoomWait.PlayerId ? "Your partner left the door." : "Your partner does not want to go. Nobody leaves.");
+        }
+
+        private void BroadcastWait(RoomVisit visit, RoomExit exit, bool active, byte player, string initiator)
+        {
+            _lastWaitBroadcast = Time.unscaledTime;
+            RoomWaitPacket packet = new RoomWaitPacket
             {
-                Visit = visit, Exit = exit, Active = active, RemainingSeconds = remaining, InitiatorName = initiator
+                Visit = visit, Exit = exit, Active = active, PlayerId = player, InitiatorName = initiator
             };
-            ActiveRoomCountdown = packet;
+            ActiveRoomWait = packet;
             _send(packet.Serialize(), DeliveryMode.ReliableOrdered);
         }
 
         private bool ActivateExit(RoomVisit visit, RoomExit exit)
         {
             if (!Doors.ActivateExit(visit, exit)) return false;
-            ClearRoomCountdown();
+            ClearRoomWait();
             return true;
         }
 
@@ -649,27 +684,28 @@ namespace GoatOverIP.Plugin.Runtime
         {
             if (!ActivateExit(visit, exit))
             {
-                StopCountdown(visit, exit);
+                StopWait(visit, exit, _session.LocalPlayerId);
                 return;
             }
             _send(CombatPacketBuilder.BuildRoomTransitionCommit(visit, exit), DeliveryMode.ReliableOrdered);
         }
 
-        public void ClientHandleRoomCountdown(NetReader reader)
+        public void ClientHandleRoomWait(NetReader reader)
         {
-            RoomTransitionCountdownPacket countdown = RoomTransitionCountdownPacket.Deserialize(reader);
+            RoomWaitPacket wait = RoomWaitPacket.Deserialize(reader);
             if (!_session.IsClient) return;
-            if (!Doors.TryGetVisit(out RoomVisit visit) || !visit.Matches(countdown.Visit))
+            if (!Doors.TryGetVisit(out RoomVisit visit) || !visit.Matches(wait.Visit))
             {
-                if (countdown.Active && _lastCountdownBroadcast + 5f < Time.unscaledTime)
+                if (wait.Active && _lastWaitBroadcast + 5f < Time.unscaledTime)
                 {
-                    _lastCountdownBroadcast = Time.unscaledTime;
-                    _log.Warn($"[Doors] The partner is leaving visit {countdown.Visit.Sequence}, not known here. {Doors.Describe()}");
+                    _lastWaitBroadcast = Time.unscaledTime;
+                    _log.Warn($"[Doors] The partner is leaving visit {wait.Visit.Sequence}, not known here. {Doors.Describe()}");
                 }
                 return;
             }
-            ActiveRoomCountdown = countdown;
-            if (!countdown.Active && _exitVisit.Matches(visit) && _localExit.Matches(countdown.Exit))
+            if (!wait.Active) ExplainStop(wait.PlayerId);
+            ActiveRoomWait = wait;
+            if (!wait.Active && _exitVisit.Matches(visit) && _localExit.Matches(wait.Exit))
             {
                 _exitVisit = default;
                 _localExitPosition = null;

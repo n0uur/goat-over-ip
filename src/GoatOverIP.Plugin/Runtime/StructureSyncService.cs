@@ -25,15 +25,14 @@ namespace GoatOverIP.Plugin.Runtime
         private const int ClientIdBase = 1000000000;
         private const float SlowInterval = 0.5f;
 
-        // Locations whose records are part of the save. All others get a new empty list from the game on every call.
+        // Locations whose records are part of the save. All others get a new empty list from the game on every call, except for the
+        // resource rooms of a crusade (Dungeon_Logs1 and so on): those have a list, but both games fill it from the same dice and
+        // empty it when leaving. Their trees, stones and bushes have different IDs on each machine and are found by their place.
         private static readonly HashSet<FollowerLocation> SavedLocations = new HashSet<FollowerLocation>
         {
             FollowerLocation.Base, FollowerLocation.Hub1, FollowerLocation.HubShore, FollowerLocation.Hub1_Main,
             FollowerLocation.Hub1_Berries, FollowerLocation.Hub1_Forest, FollowerLocation.Hub1_RatauInside,
-            FollowerLocation.Hub1_RatauOutside, FollowerLocation.Hub1_Sozo, FollowerLocation.DLC_ShrineRoom, FollowerLocation.Hub1_Swamp,
-            FollowerLocation.Dungeon_Logs1, FollowerLocation.Dungeon_Logs2, FollowerLocation.Dungeon_Logs3,
-            FollowerLocation.Dungeon_Food1, FollowerLocation.Dungeon_Food2, FollowerLocation.Dungeon_Food3,
-            FollowerLocation.Dungeon_Stone1, FollowerLocation.Dungeon_Stone2, FollowerLocation.Dungeon_Stone3
+            FollowerLocation.Hub1_RatauOutside, FollowerLocation.Hub1_Sozo, FollowerLocation.DLC_ShrineRoom, FollowerLocation.Hub1_Swamp
         };
 
         private static readonly HashSet<StructureBrain.TYPES> LooseTypes = FindLooseTypes();
@@ -1010,13 +1009,14 @@ namespace GoatOverIP.Plugin.Runtime
                 StructuresData data = FindSaved(target.Id);
                 return data != null ? BrainOf(data) : null;
             }
-            if ((int)PlayerFarming.Location != target.Location) return null;
+            // A resource room has a location of its own, while the players in it are still at that of the crusade.
+            bool here = (int)PlayerFarming.Location == target.Location;
             StructureBrain best = null;
             float closest = 0.25f;
             foreach (Structure structure in Structure.Structures)
             {
                 StructuresData data = structure != null && structure.gameObject.activeInHierarchy ? structure.Structure_Info : null;
-                if (data == null || data.Destroyed || (int)data.Type != target.Type) continue;
+                if (data == null || data.Destroyed || (int)data.Type != target.Type || (!here && (int)data.Location != target.Location)) continue;
                 float distance = ((Vector2)data.Position - new Vector2(target.X, target.Y)).sqrMagnitude;
                 if (distance >= closest) continue;
                 closest = distance;

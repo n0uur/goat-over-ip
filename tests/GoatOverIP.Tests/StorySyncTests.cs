@@ -230,22 +230,6 @@ namespace GoatOverIP.Tests
         }
 
         [Fact]
-        public void PartnerDeclining_AllowsOneCeremonyAlone()
-        {
-            TempleCoordinator proposer = new TempleCoordinator();
-            int id = proposer.CreateProposal(Host, "Lamb", 0).ProposalId;
-            Assert.False(proposer.TakeAlone());
-            proposer.HandleResponse(id, accepted: false);
-            Assert.True(proposer.TakeAlone());
-            Assert.False(proposer.TakeAlone());
-
-            TempleCoordinator invited = new TempleCoordinator();
-            invited.SetRemoteProposal(new PendingTempleProposal { ProposalId = 3, ExpiresAtSeconds = 10 });
-            Assert.True(invited.CheckExpired(11));
-            Assert.False(invited.TakeAlone());
-        }
-
-        [Fact]
         public void FollowersOfAPartnersCeremony_AreReleasedWhenItEnds()
         {
             FollowerHolds holds = new FollowerHolds();

@@ -51,7 +51,6 @@ namespace GoatOverIP.Tests
         [Theory]
         [InlineData(PacketType.InventorySync)]
         [InlineData(PacketType.RoomTransitionCommit)]
-        [InlineData(PacketType.AdventureMapChoice)]
         [InlineData(PacketType.CrusadeStart)]
         [InlineData(PacketType.PlayerReviveCommit)]
         [InlineData(PacketType.PauseAuthority)]

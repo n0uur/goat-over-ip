@@ -7,75 +7,38 @@ namespace GoatOverIP.Core.Sync
         public int ProposalId;
         public byte ProposerPlayerId;
         public string ProposerName;
-        public double ExpiresAtSeconds;
+        /// <summary>Waiting outside to go in together. Otherwise waiting at the altar.</summary>
+        public bool AtDoor;
     }
 
+    // One player waits for the other. There is no limit, and no going ahead alone.
     public sealed class TempleCoordinator
     {
-        public const double ProposalTimeoutSeconds = 30.0;
         private int _nextProposalId = 1;
-        private bool _mine;
         public PendingTempleProposal ActiveProposal { get; private set; }
 
-        // The partner declined or never answered: the proposer may perform the next ceremony without them.
-        public bool MayPerformAlone { get; private set; }
-
-        public PendingTempleProposal CreateProposal(byte proposerPlayerId, string proposerName, double nowSeconds)
+        public PendingTempleProposal CreateProposal(byte proposerPlayerId, string proposerName, bool atDoor)
         {
-            MayPerformAlone = false;
-            _mine = true;
             ActiveProposal = new PendingTempleProposal
             {
                 ProposalId = _nextProposalId++,
                 ProposerPlayerId = proposerPlayerId,
                 ProposerName = string.IsNullOrEmpty(proposerName) ? $"Player {proposerPlayerId}" : proposerName,
-                ExpiresAtSeconds = nowSeconds + ProposalTimeoutSeconds
+                AtDoor = atDoor
             };
             return ActiveProposal;
         }
 
-        public void SetRemoteProposal(PendingTempleProposal proposal)
-        {
-            _mine = false;
-            ActiveProposal = proposal;
-        }
+        public void SetRemoteProposal(PendingTempleProposal proposal) => ActiveProposal = proposal;
 
         public CrusadeProposalOutcome HandleResponse(int proposalId, bool accepted)
         {
-            if (ActiveProposal == null || ActiveProposal.ProposalId != proposalId)
-            {
-                return CrusadeProposalOutcome.Ignored;
-            }
-
+            if (ActiveProposal == null || ActiveProposal.ProposalId != proposalId) return CrusadeProposalOutcome.Ignored;
             ActiveProposal = null;
-            MayPerformAlone = _mine && !accepted;
             return accepted ? CrusadeProposalOutcome.Accepted : CrusadeProposalOutcome.Declined;
         }
 
-        public bool CheckExpired(double nowSeconds)
-        {
-            if (ActiveProposal != null && nowSeconds >= ActiveProposal.ExpiresAtSeconds)
-            {
-                ActiveProposal = null;
-                MayPerformAlone = _mine;
-                return true;
-            }
-            return false;
-        }
-
-        // One permission is one ceremony.
-        public bool TakeAlone()
-        {
-            bool allowed = MayPerformAlone;
-            MayPerformAlone = false;
-            return allowed;
-        }
-
-        public void Clear()
-        {
-            ActiveProposal = null;
-            MayPerformAlone = false;
-        }
+        public void Clear() => ActiveProposal = null;
     }
 
     public enum CeremonyReply : byte { Start, Queued, Ignored }

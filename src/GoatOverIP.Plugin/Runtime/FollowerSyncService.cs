@@ -384,6 +384,7 @@ namespace GoatOverIP.Plugin.Runtime
                 FindLostHolds();
                 SendOrders();
                 ShowDueViews(now);
+                TurnBodies();
                 if (now >= _nextPoses)
                 {
                     _nextPoses = now + PoseInterval;
@@ -520,7 +521,7 @@ namespace GoatOverIP.Plugin.Runtime
             _bodies.Clear();
         }
 
-        private bool PlayerFree()
+        internal bool PlayerFree()
         {
             PlayerFarming local = _runtime.RemotePlayers.LocalPlayer;
             return local != null && local.state != null && !local.GoToAndStopping && !LetterBox.IsPlaying &&
@@ -1483,6 +1484,24 @@ namespace GoatOverIP.Plugin.Runtime
             }
         }
 
+        private const FollowerViewFlags Facing = FollowerViewFlags.FacesLeft | FollowerViewFlags.FacesRight;
+
+        private static bool IsWalking(Follower body) => body.State != null && body.State.CURRENT_STATE == StateMachine.State.Moving;
+
+        // Tasks turn followers to "the player", who is somebody else on each machine. The host's side counts.
+        private void TurnBodies()
+        {
+            if (StoryRunning) return;
+            foreach (KeyValuePair<int, FollowerView> shown in _shownViews)
+            {
+                FollowerViewFlags facing = shown.Value.Flags & Facing;
+                if (facing == FollowerViewFlags.None || DrivesLocally(shown.Key)) continue;
+                Follower body = FindBody(shown.Key);
+                if (body == null || !body.isActiveAndEnabled || body.Spine?.Skeleton == null || IsWalking(body)) continue;
+                body.Spine.Skeleton.ScaleX = facing == FollowerViewFlags.FacesRight ? -1f : 1f;
+            }
+        }
+
         private void ShowView(FollowerBrain brain, FollowerView view, float now)
         {
             int id = view.FollowerId;
@@ -1681,7 +1700,12 @@ namespace GoatOverIP.Plugin.Runtime
                 if (info == null || info.IsFakeBrain || IsWaiting(info)) continue;
                 _bodies.TryGetValue(info.ID, out Follower body);
                 FollowerView view = View(brain, body);
-                if (_sentViews.TryGetValue(info.ID, out FollowerView sent) && sent.Equals(view)) continue;
+                bool known = _sentViews.TryGetValue(info.ID, out FollowerView sent);
+                // Walking turns them by itself on both machines, so that is not worth a message.
+                view.Flags |= body == null || body.Spine?.Skeleton == null ? FollowerViewFlags.None
+                    : IsWalking(body) ? sent.Flags & Facing
+                    : body.Spine.Skeleton.ScaleX < 0f ? FollowerViewFlags.FacesRight : FollowerViewFlags.FacesLeft;
+                if (known && sent.Equals(view)) continue;
                 _sentViews[info.ID] = view;
                 _changedViews.Add(view);
             }

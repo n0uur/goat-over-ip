@@ -162,6 +162,11 @@ namespace GoatOverIP.Plugin.Config
 
             try
             {
+                if (Application.platform == RuntimePlatform.OSXPlayer)
+                {
+                    PlaceOnMac();
+                    return;
+                }
                 Screen.SetResolution(WinW, WinH, FullScreenMode.Windowed);
                 IntPtr hwnd = GetActiveWindow();
                 if (hwnd == IntPtr.Zero)
@@ -177,6 +182,19 @@ namespace GoatOverIP.Plugin.Config
             {
                 // Window placement is purely a convenience for local dual-instance testing.
             }
+        }
+
+        private void PlaceOnMac()
+        {
+            if (Screen.width != WinW || Screen.height != WinH || Screen.fullScreenMode != FullScreenMode.Windowed)
+            {
+                Screen.SetResolution(WinW, WinH, FullScreenMode.Windowed);
+            }
+            DisplayInfo display = Screen.mainWindowDisplayInfo;
+            // A window that would hang over the right edge moves left just enough to stay visible.
+            int x = Mathf.Clamp(WinX, 0, Mathf.Max(0, display.width - WinW));
+            Screen.MoveMainWindowTo(display, new Vector2Int(x, WinY));
+            Plugin.Log?.Info($"Window placed at {x},{WinY} on a display of {display.width}x{display.height}.");
         }
 
         [DllImport("user32.dll")]

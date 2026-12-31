@@ -71,12 +71,7 @@ namespace GoatOverIP.Plugin.Runtime
         {
             if (!_session.IsActive || _session.Phase != ConnectionPhase.InGame) return;
 
-            if (Temple.CheckExpired(Time.unscaledTime))
-            {
-                _showToast?.Invoke(Temple.MayPerformAlone
-                    ? "No answer from your partner. Use the altar again to begin alone."
-                    : "Temple ceremony invite timed out.");
-            }
+            TickTempleWait();
             Ceremonies.Tick();
 
             if (_pendingEnterLocationAfterSceneLoad.HasValue && !MMTransition.IsPlaying && PlayerFarming.Instance != null)
@@ -100,98 +95,146 @@ namespace GoatOverIP.Plugin.Runtime
             }
         }
 
-        // ---------------- TEMPLE ALTAR CEREMONY READY/PULL (Q8=B, Q13=A) ----------------
+        // ---------------- GOING TO THE TEMPLE TOGETHER ----------------
 
-        public bool CheckTempleAltarRequiresPull()
+        private const float WalkedAway = 3.2f;
+        private EnterBuilding _templeDoor;
+        private Collider2D _templeVisitor;
+        private Vector3 _templeTouched;
+        private bool _entering;
+
+        private bool IsMine(PendingTempleProposal proposal) => proposal != null && proposal.ProposerPlayerId == _session.LocalPlayerId;
+
+        private RemotePlayerInfo ActivePartner =>
+            _session.IsActive && _session.Phase == ConnectionPhase.InGame && (_session.IsClient || _session.HasRemotePlayers) ? _session.GetPrimaryRemote() : null;
+
+        private static bool IsInTemple(RemotePlayerInfo player) => (FollowerLocation)player.Location == FollowerLocation.Church;
+
+        /// <summary>Runs before the native door. False keeps this player outside.</summary>
+        internal bool BeforeTempleDoor(EnterBuilding door, Collider2D visitor)
         {
-            if (!_session.IsActive || _session.Phase != ConnectionPhase.InGame) return false;
-            if (_session.IsHost && !_session.HasRemotePlayers) return false;
-
-            RemotePlayerInfo partner = _session.GetPrimaryRemote();
-            if (partner == null) return false;
-
-            // If partner is already inside Church, let the Sermon / Ritual / Doctrine start immediately!
-            if ((FollowerLocation)partner.Location == FollowerLocation.Church)
+            RemotePlayerInfo partner = ActivePartner;
+            if (_entering || partner == null || IsInTemple(partner)) return true;
+            PlayerFarming player = visitor.GetComponent<PlayerFarming>();
+            if (player == null) return true;
+            PendingTempleProposal waiting = Temple.ActiveProposal;
+            if (IsMine(waiting)) return false;
+            if (waiting != null && waiting.AtDoor)
             {
-                return false;
-            }
-            if (Temple.TakeAlone()) return false;
-
-            if (Temple.ActiveProposal != null)
-            {
-                _showToast?.Invoke($"Waiting for {partner.Name} to enter the Temple...");
+                Answer(waiting, accepted: true);
                 return true;
             }
+            _templeDoor = door;
+            _templeVisitor = visitor;
+            _templeTouched = player.transform.position;
+            Propose(atDoor: true);
+            return false;
+        }
 
-            PendingTempleProposal prop = Temple.CreateProposal(_session.LocalPlayerId, _session.LocalPlayerName, Time.unscaledTime);
-            NetWriter w = new NetWriter(PacketType.TempleCeremonyProposal, 32);
-            w.WriteInt32(prop.ProposalId);
-            w.WriteByte(prop.ProposerPlayerId);
-            w.WriteString(prop.ProposerName);
-            _sendToHostOrBroadcast(w.ToArray(), DeliveryMode.ReliableOrdered);
+        private void EnterTemple()
+        {
+            if (_templeDoor == null || _templeVisitor == null) return;
+            _entering = true;
+            try { AccessTools.Method(_templeDoor.GetType(), "OnTriggerEnter2D").Invoke(_templeDoor, new object[] { _templeVisitor }); }
+            finally { _entering = false; }
+        }
 
-            _showToast?.Invoke($"Invited {partner.Name} into the Temple for ceremony...");
-            _log.Info($"Sent TempleCeremonyProposal #{prop.ProposalId} (partner currently at {(FollowerLocation)partner.Location}).");
+        /// <summary>Runs before the altar opens. True when somebody is still missing.</summary>
+        public bool CheckTempleAltarRequiresPull()
+        {
+            RemotePlayerInfo partner = ActivePartner;
+            if (partner == null || IsInTemple(partner)) return false;
+            if (IsMine(Temple.ActiveProposal)) _showToast?.Invoke($"Waiting for {partner.Name} to come to the Temple.");
+            else Propose(atDoor: false);
             return true;
+        }
+
+        private void Propose(bool atDoor)
+        {
+            PendingTempleProposal proposal = Temple.CreateProposal(_session.LocalPlayerId, _session.LocalPlayerName, atDoor);
+            NetWriter w = new NetWriter(PacketType.TempleCeremonyProposal, 32);
+            w.WriteInt32(proposal.ProposalId);
+            w.WriteByte(proposal.ProposerPlayerId);
+            w.WriteString(proposal.ProposerName);
+            w.WriteBool(proposal.AtDoor);
+            _sendToHostOrBroadcast(w.ToArray(), DeliveryMode.ReliableOrdered);
+            _log.Info($"[TEMPLE] Waiting for the partner {(atDoor ? "at the door" : "at the altar")}, proposal {proposal.ProposalId}.");
+        }
+
+        private void TickTempleWait()
+        {
+            PendingTempleProposal waiting = Temple.ActiveProposal;
+            if (waiting == null) return;
+            RemotePlayerInfo partner = ActivePartner;
+            if (!IsMine(waiting))
+            {
+                // Came by another way, or is there already.
+                if (PlayerFarming.Location == FollowerLocation.Church) Temple.Clear();
+                return;
+            }
+            if (partner != null && IsInTemple(partner))
+            {
+                Temple.Clear();
+                if (waiting.AtDoor) EnterTemple();
+                else _showToast?.Invoke("You are both here. Use the altar to begin.");
+                return;
+            }
+            PlayerFarming player = Plugin.Runtime.RemotePlayers.LocalPlayer;
+            bool left = waiting.AtDoor
+                ? player == null || PlayerFarming.Location != FollowerLocation.Base || (player.transform.position - _templeTouched).sqrMagnitude > WalkedAway * WalkedAway
+                : PlayerFarming.Location != FollowerLocation.Church;
+            if (left) RespondToTempleProposal(accepted: false);
         }
 
         public void HandleTempleProposal(NetReader r)
         {
-            int proposalId = r.ReadInt32();
-            byte proposerId = r.ReadByte();
-            string proposerName = r.ReadString();
-
-            Temple.SetRemoteProposal(new PendingTempleProposal
+            PendingTempleProposal proposal = new PendingTempleProposal
             {
-                ProposalId = proposalId,
-                ProposerPlayerId = proposerId,
-                ProposerName = proposerName,
-                ExpiresAtSeconds = Time.unscaledTime + TempleCoordinator.ProposalTimeoutSeconds
-            });
+                ProposalId = r.ReadInt32(),
+                ProposerPlayerId = r.ReadByte(),
+                ProposerName = r.ReadString(),
+                AtDoor = r.ReadBool()
+            };
+            // Both reached the door at the same moment: the host's counts.
+            bool alreadyHere = proposal.AtDoor && IsMine(Temple.ActiveProposal) && Temple.ActiveProposal.AtDoor;
+            if (alreadyHere && _session.IsHost) return;
+            Temple.SetRemoteProposal(proposal);
+            if (!alreadyHere) return;
+            Answer(proposal, accepted: true);
+            EnterTemple();
+        }
 
-            _showToast?.Invoke($"{proposerName} is starting a Temple Ceremony! Click 'Join Temple' above.");
+        private void Answer(PendingTempleProposal proposal, bool accepted)
+        {
+            NetWriter w = new NetWriter(PacketType.TempleCeremonyResponse, 16);
+            w.WriteInt32(proposal.ProposalId);
+            w.WriteByte(proposal.ProposerPlayerId);
+            w.WriteBool(accepted);
+            _sendToHostOrBroadcast(w.ToArray(), DeliveryMode.ReliableOrdered);
+            Temple.Clear();
         }
 
         public void RespondToTempleProposal(bool accepted)
         {
-            PendingTempleProposal prop = Temple.ActiveProposal;
-            if (prop == null) return;
-
-            NetWriter w = new NetWriter(PacketType.TempleCeremonyResponse, 16);
-            w.WriteInt32(prop.ProposalId);
-            w.WriteByte(_session.LocalPlayerId);
-            w.WriteBool(accepted);
-            _sendToHostOrBroadcast(w.ToArray(), DeliveryMode.ReliableOrdered);
-
-            Temple.Clear();
-
-            if (accepted)
-            {
-                MoveLocalPlayerToChurch();
-                _showToast?.Invoke("Joining Temple Ceremony...");
-            }
-            else
-            {
-                _showToast?.Invoke("Declined Temple Ceremony.");
-            }
+            PendingTempleProposal proposal = Temple.ActiveProposal;
+            if (proposal == null || (accepted && IsMine(proposal))) return;
+            Answer(proposal, accepted);
+            if (accepted) MoveLocalPlayerToChurch();
+            else _showToast?.Invoke(IsMine(proposal) ? "You are not waiting any more." : "You stay here, and so does your partner.");
         }
 
         public void HandleTempleResponse(NetReader r)
         {
             int proposalId = r.ReadInt32();
-            byte responderId = r.ReadByte();
+            byte proposer = r.ReadByte();
             bool accepted = r.ReadBool();
-            _ = responderId;
-
+            PendingTempleProposal proposal = Temple.ActiveProposal;
+            if (proposal == null || proposal.ProposerPlayerId != proposer) return;
             CrusadeProposalOutcome outcome = Temple.HandleResponse(proposalId, accepted);
-            if (outcome == CrusadeProposalOutcome.Accepted)
-            {
-                _showToast?.Invoke("Partner is entering the Temple! Interact with the Altar when they arrive.");
-            }
+            if (outcome == CrusadeProposalOutcome.Accepted && proposal.AtDoor) EnterTemple();
+            else if (outcome == CrusadeProposalOutcome.Accepted) _showToast?.Invoke("Your partner is on the way. Use the altar when you are both here.");
             else if (outcome == CrusadeProposalOutcome.Declined)
-            {
-                _showToast?.Invoke("Partner declined. Use the altar again to begin alone.");
-            }
+                _showToast?.Invoke(IsMine(proposal) ? "Your partner does not want to go. Nobody does." : "Your partner is not waiting any more.");
         }
 
         // Every TempleCeremonySync packet, from either side.

@@ -415,7 +415,8 @@ namespace GoatOverIP.Plugin.Runtime
                 [nameof(MiniBossManager)] = typeof(MiniBossManager),
                 [nameof(OtherMinibossManager)] = typeof(OtherMinibossManager),
                 [nameof(DeathCatController)] = typeof(DeathCatController),
-                [nameof(Interaction_FollowerSpawn)] = typeof(Interaction_FollowerSpawn)
+                [nameof(Interaction_FollowerSpawn)] = typeof(Interaction_FollowerSpawn),
+                [nameof(DungeonLeaderMechanics)] = typeof(DungeonLeaderMechanics)
             };
             foreach (Type type in WalkInRituals) types.Add(type.Name, type);
             foreach (Type type in SharedInteractions) types.Add(type.Name, type);
@@ -470,6 +471,21 @@ namespace GoatOverIP.Plugin.Runtime
             return true;
         }
 
+        // The bishops who appear during a run. Light, goop, animations and enemies all belong to one of these coroutines, and what
+        // starts it differs between the machines, so the host's start is the start.
+        internal static readonly string[] LeaderIntros = { "DrawnOutIntroIE", "InstantSpawnIntroIE", "PodiumIntroIE" };
+
+        internal bool BeforeLeaderIntro(DungeonLeaderMechanics leader, string intro, bool companion)
+        {
+            if (!PartnerHere || _replaying || companion) return true;
+            if (!Host) return false;
+            if (_started.ContainsKey(leader.GetInstanceID())) return true;
+            _started[leader.GetInstanceID()] = Now;
+            BeginShared();
+            SendTrigger(leader, null, new[] { (byte)Array.IndexOf(LeaderIntros, intro) });
+            return true;
+        }
+
         // MiniBossManager waits on the native rescue object's destruction before showing
         // the reward chest. Run the conversion on both copies, using the host's recruit.
         internal bool BeforeRecruit(Interaction_FollowerSpawn source, StateMachine state)
@@ -490,7 +506,7 @@ namespace GoatOverIP.Plugin.Runtime
             return true;
         }
 
-        private void SendTrigger(MonoBehaviour source, PlayerFarming actor)
+        private void SendTrigger(MonoBehaviour source, PlayerFarming actor, byte[] detail = null)
         {
             if (!PartnerHere) return;
             var trigger = new CutsceneTrigger
@@ -498,7 +514,8 @@ namespace GoatOverIP.Plugin.Runtime
                 Scope = CurrentScope(),
                 Component = source.GetType().Name,
                 Target = Describe(source.gameObject),
-                ActorIsLamb = actor != null ? actor.isLamb : _runtime.Session.LocalIsLamb
+                ActorIsLamb = actor != null ? actor.isLamb : _runtime.Session.LocalIsLamb,
+                Recruit = detail
             };
             if (Host && source is Interaction_FollowerSpawn spawn)
                 trigger.Recruit = MessagePackSerializer.Serialize(spawn._followerInfo, MPSerialization.options);
@@ -595,6 +612,12 @@ namespace GoatOverIP.Plugin.Runtime
                         break;
                     case Interaction_SimpleConversation conversation:
                         conversation.OnInteract(actor.state);
+                        break;
+                    case DungeonLeaderMechanics leader:
+                        if (trigger.Recruit.Length != 1 || trigger.Recruit[0] >= LeaderIntros.Length) return;
+                        _started[leader.GetInstanceID()] = Now;
+                        BeginShared();
+                        leader.StartCoroutine((IEnumerator)AccessTools.Method(typeof(DungeonLeaderMechanics), LeaderIntros[trigger.Recruit[0]]).Invoke(leader, null));
                         break;
                     case MiniBossManager boss:
                         boss.Play();

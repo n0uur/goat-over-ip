@@ -30,6 +30,8 @@ namespace GoatOverIP.Plugin
             Log.Info($"Initializing {PluginName} v{DisplayVersion} (AutoRole={Options.AutoRole}, AutoStart={Options.AutoStart}, SaveSlot={Options.AutoLoadSaveSlot}, QuickStart={Options.QuickStartBase}, NoSteam={Options.DisableSteam})");
 
             Application.runInBackground = true;
+            // Windows only has the final window a moment later; MultiplayerRuntime places it there.
+            if (Application.platform == RuntimePlatform.OSXPlayer) Options.ApplyWindowPlacementIfRequested();
 
             _harmony = new Harmony(PluginGuid);
             _harmony.PatchAll(typeof(Plugin).Assembly);

@@ -11,6 +11,7 @@ namespace GoatOverIP.Plugin.Runtime
 {
     public sealed class RemotePlayerController
     {
+        private Indicator _hintsFor;
         private readonly FileLogger _log;
         private readonly SessionState _session;
 
@@ -265,6 +266,17 @@ namespace GoatOverIP.Plugin.Runtime
                 {
                     LocalPlayer.rewiredPlayer = primary;
                     LocalPlayer.canUseKeyboard = primary.controllers.hasKeyboard;
+                    _hintsFor = null;
+                }
+                // The hints under the player draw their key and face once, before the controls above belong to this player.
+                if (LocalPlayer.indicator != null && LocalPlayer.indicator != _hintsFor)
+                {
+                    _hintsFor = LocalPlayer.indicator;
+                    foreach (MMTools.MMControlPrompt hint in _hintsFor.GetComponentsInChildren<MMTools.MMControlPrompt>(includeInactive: true))
+                    {
+                        hint.playerFarming = LocalPlayer;
+                        hint.ForceUpdate();
+                    }
                 }
             }
 

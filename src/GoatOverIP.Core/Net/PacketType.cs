@@ -36,6 +36,8 @@ namespace GoatOverIP.Core.Net
         AdventureMapChoice = 64,
         LootSync = 65,
         StorySync = 66,
+        SharedChoice = 67,
+        GoatArrival = 68,
 
         SceneChangeNotice = 70,
         WarpToPartnerRequest = 71,
@@ -50,7 +52,7 @@ namespace GoatOverIP.Core.Net
         CrusadeStart = 102,
 
         RoomTransitionReady = 105,
-        RoomTransitionCountdown = 106,
+        RoomTransitionWait = 106,
         RoomTransitionCommit = 107,
         FloorPlan = 108,
 
@@ -85,7 +87,7 @@ namespace GoatOverIP.Core.Net
 
     public static class ProtocolConstants
     {
-        public const int ProtocolVersion = 3;
+        public const int ProtocolVersion = 5;
         public const string ConnectionKey = "GOIP_V1";
         public const int DefaultPort = 7777;
         public const int SnapshotChunkSize = 32 * 1024;
