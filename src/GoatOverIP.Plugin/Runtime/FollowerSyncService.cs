@@ -400,6 +400,7 @@ namespace GoatOverIP.Plugin.Runtime
 
             if (Host)
             {
+                EndOvertakenHolds();
                 MoveHeldBodies();
                 if (now >= _nextViews)
                 {
@@ -410,6 +411,7 @@ namespace GoatOverIP.Plugin.Runtime
             else
             {
                 FindLostHolds();
+                LetGoForCeremony();
                 SendOrders();
                 ShowDueViews(now);
                 TurnBodies();
@@ -1431,6 +1433,18 @@ namespace GoatOverIP.Plugin.Runtime
             if (_views.ContainsKey(id)) _dueViews[id] = Time.unscaledTime + 1f;
         }
 
+        // Watching a ceremony, this player deals with nobody. Whoever is still held from before belongs to the host again.
+        private void LetGoForCeremony()
+        {
+            if (_holds.Count == 0 || PlayerFarming.Location != FollowerLocation.Church || !_runtime.CutsceneSync.IsMirroring) return;
+            foreach (int id in new List<int>(_holds))
+            {
+                Order(new FollowerOrder { Kind = FollowerOrderKind.Complete, FollowerId = id, EndsHold = true });
+                EndHold(id);
+                if (_views.ContainsKey(id)) _dueViews[id] = 0f;
+            }
+        }
+
         // Some native code aborts its manual task directly, or its follower disappears.
         private void FindLostHolds()
         {
@@ -1612,6 +1626,7 @@ namespace GoatOverIP.Plugin.Runtime
                 _sentViews.Remove(id);
                 return;
             }
+            EndOvertakenHolds();
             bool held = _leases.Has(id, ClientId, FollowerLease.Hold);
             // The end of a hold that was refused or is already over.
             if (order.EndsHold && !held && order.Kind == FollowerOrderKind.Complete) return;
@@ -1691,6 +1706,21 @@ namespace GoatOverIP.Plugin.Runtime
             foreach (int id in newcomers) RestoreNewcomer(id);
             _newcomersDirty = true;
             PublishNewcomers();
+        }
+
+        // The host's game gave the follower something else to do, like going to a sermon. That counts, and nobody may drag them back.
+        private void EndOvertakenHolds()
+        {
+            if (_heldTasks.Count == 0) return;
+            _ids.Clear();
+            foreach (KeyValuePair<int, FollowerTask> held in _heldTasks)
+                if (FollowerBrain.FindBrainByID(held.Key) is FollowerBrain brain && brain.CurrentTask != null && !ReferenceEquals(brain.CurrentTask, held.Value)) _ids.Add(held.Key);
+            foreach (int id in _ids)
+            {
+                _log.Info($"[FOLLOWER] {id} has something else to do; the partner's hold is over.");
+                EndClientHold(id);
+                _sentViews.Remove(id);
+            }
         }
 
         private void MoveHeldBodies()

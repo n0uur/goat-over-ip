@@ -155,7 +155,9 @@ namespace GoatOverIP.Core.Net
         Cast = 7,      // runner -> partner: followers taking part whose pose changed
         CastEnd = 8,   // runner -> partner: copies made for the ceremony are gone
         Sound = 9,     // runner -> partner
-        Hold = 10      // client -> host: complete list of followers a ceremony run by the client is using
+        Hold = 10,     // client -> host: complete list of followers a ceremony run by the client is using
+        Altar = 11,    // whoever stands at the altar -> partner: its menu, for them to look at
+        Sermon = 12    // runner -> partner: the orbs, numbers and bar of a sermon
     }
 
     public enum CeremonyKind : byte { Sermon = 1, Ritual = 2, Doctrine = 3, CrystalDoctrine = 4 }
@@ -179,12 +181,27 @@ namespace GoatOverIP.Core.Net
             w.WriteByte((byte)Menu);
             w.WriteInt32(Type);
             w.WriteBool(Cancellable);
-            w.WriteInt32(Options.Count);
-            foreach (KeyValuePair<int, int> option in Options)
+            WriteOptions(w, Options);
+        }
+
+        public static void WriteOptions(NetWriter w, List<KeyValuePair<int, int>> options)
+        {
+            w.WriteInt32(options?.Count ?? 0);
+            if (options == null) return;
+            foreach (KeyValuePair<int, int> option in options)
             {
                 w.WriteInt32(option.Key);
                 w.WriteInt32(option.Value);
             }
+        }
+
+        public static List<KeyValuePair<int, int>> ReadOptions(NetReader r)
+        {
+            int count = r.ReadInt32();
+            if (count < 0 || count > MaxOptions) throw new InvalidDataException($"Invalid ceremony menu size: {count}");
+            var options = new List<KeyValuePair<int, int>>(count);
+            for (int i = 0; i < count; i++) options.Add(new KeyValuePair<int, int>(r.ReadInt32(), r.ReadInt32()));
+            return options;
         }
 
         public static CeremonyMenuRequest Read(NetReader r)
@@ -197,10 +214,7 @@ namespace GoatOverIP.Core.Net
                 Type = r.ReadInt32(),
                 Cancellable = r.ReadBool()
             };
-            int count = r.ReadInt32();
-            if (count < 0 || count > MaxOptions) throw new InvalidDataException($"Invalid ceremony menu size: {count}");
-            request.Options = new List<KeyValuePair<int, int>>(count);
-            for (int i = 0; i < count; i++) request.Options.Add(new KeyValuePair<int, int>(r.ReadInt32(), r.ReadInt32()));
+            request.Options = ReadOptions(r);
             return request;
         }
     }
@@ -210,11 +224,11 @@ namespace GoatOverIP.Core.Net
     public struct CastPose
     {
         public int Id, Source;
-        public bool Copy, Loop;
+        public bool Copy, Loop, Hooded;
         public float X, Y, Z, Facing, ScaleX;
         public string Animation;
 
-        public bool SameAs(CastPose other) => Copy == other.Copy && Loop == other.Loop && Animation == other.Animation &&
+        public bool SameAs(CastPose other) => Copy == other.Copy && Loop == other.Loop && Hooded == other.Hooded && Animation == other.Animation &&
             Near(X, other.X, 0.02f) && Near(Y, other.Y, 0.02f) && Near(Z, other.Z, 0.02f) &&
             Near(Facing, other.Facing, 2f) && Near(ScaleX, other.ScaleX, 0.01f);
 
@@ -226,6 +240,7 @@ namespace GoatOverIP.Core.Net
             w.WriteInt32(Source);
             w.WriteBool(Copy);
             w.WriteBool(Loop);
+            w.WriteBool(Hooded);
             w.WriteSingle(X);
             w.WriteSingle(Y);
             w.WriteSingle(Z);
@@ -240,6 +255,7 @@ namespace GoatOverIP.Core.Net
             Source = r.ReadInt32(),
             Copy = r.ReadBool(),
             Loop = r.ReadBool(),
+            Hooded = r.ReadBool(),
             X = r.ReadSingle(),
             Y = r.ReadSingle(),
             Z = r.ReadSingle(),

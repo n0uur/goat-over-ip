@@ -30,6 +30,12 @@ namespace GoatOverIP.Plugin.Runtime
 
         internal CeremonySync Ceremonies { get; }
 
+        /// <summary>The partner's altar menu is on this screen.</summary>
+        public bool IsWatchingAltar => Ceremonies.Altar.IsWatching;
+        /// <summary>What this screen shows of the partner's ceremony: the bar, the numbers above followers, orbs so far, and how far a button is held.</summary>
+        public (bool Bar, int Heads, int Orbs, float Hold) Shown =>
+            (Ceremonies.Sermon.ShowsBar, Ceremonies.Sermon.HeadsShown, Ceremonies.Sermon.OrbsShown, Ceremonies.Altar.ShownHold);
+
         // If we are warping across scenes (e.g. Pilgrim's Passage -> Base -> Church), remember target location.
         private FollowerLocation? _pendingEnterLocationAfterSceneLoad;
         private bool _pendingWarpToPartnerAfterSceneLoad;
@@ -437,6 +443,9 @@ namespace GoatOverIP.Plugin.Runtime
 
         // Client.
         private int _requests, _waitingFor;
+        private UIMenuBase _answering;
+        private UIUpgradePlayerTreeMenuController _tree;
+        private Action<int> _treeAnswer;
         private double _waitingSince;
         private readonly HashSet<int> _sentHold = new HashSet<int>();
 
@@ -478,7 +487,12 @@ namespace GoatOverIP.Plugin.Runtime
             _send = send;
             _toast = toast;
             _temple = temple;
+            Altar = new AltarWatch(log, write => Send(CeremonyMessage.Altar, write));
+            Sermon = new SermonShow(write => Send(CeremonyMessage.Sermon, write), () => Running, () => Watching);
         }
+
+        internal AltarWatch Altar { get; }
+        internal SermonShow Sermon { get; }
 
         internal bool Owns(int followerId)
         {
@@ -535,6 +549,12 @@ namespace GoatOverIP.Plugin.Runtime
                 case CeremonyMessage.Hold:
                     ReceiveHold(CeremonyLists.ReadIds(r));
                     break;
+                case CeremonyMessage.Altar:
+                    Altar.Receive(r);
+                    break;
+                case CeremonyMessage.Sermon:
+                    Sermon.Receive(r);
+                    break;
             }
         }
 
@@ -542,6 +562,16 @@ namespace GoatOverIP.Plugin.Runtime
         {
             if (!Connected) return;
             TrackAltar();
+            // While the host performs for the client, the client chooses in a menu of their own and the host's follows it.
+            Altar.Tick(InChurch && PartnerInChurch, operating: _step == Step.Idle, ceremony: Running || _answering != null);
+            Sermon.Tick();
+            // As soon as it is bought, so that both see the unlock at the same time.
+            if (_tree != null && _tree._didUpgraded)
+            {
+                _tree = null;
+                UpgradeSystem.DisciplePoints = 0;
+                _treeAnswer((int)DataManager.Instance.MostRecentPlayerTreeUpgrade);
+            }
             if (_session.IsHost) TickHost();
             else if (_waitingFor != 0 && Runtime.CutsceneSync.IsMirroring) _waitingSince = Now;
             else if (_waitingFor != 0 && Now - _waitingSince > ReplyTimeout) _waitingFor = 0;
@@ -556,8 +586,12 @@ namespace GoatOverIP.Plugin.Runtime
         // The partner left. Whoever stays must be able to finish or leave the altar.
         internal void End()
         {
-            if (_menu != null) SetMenuHidden(_menu.Menu, false);
+            Altar.End();
+            Sermon.End();
+            _tree = null;
+            if (_menu != null) SetMenuUsable(_menu.Menu, true);
             _menu = null;
+            _answering = null;
             if (_performer != null) HandOver();
             _book.Reset();
             _step = Step.Idle;
@@ -750,6 +784,7 @@ namespace GoatOverIP.Plugin.Runtime
             _performer = null;
             _altarMenu = null;
             _menu = null;
+            Altar.Unshare();
         }
 
         private void HandOver()
@@ -774,7 +809,7 @@ namespace GoatOverIP.Plugin.Runtime
         {
             if (_step != Step.Performing || menu == null) return;
             _menu = new HostMenu { Menu = menu, Request = new CeremonyMenuRequest { Menu = kind, Type = type, Cancellable = cancellable } };
-            SetMenuHidden(menu, true);
+            Altar.Share(menu);
         }
 
         internal void OnFollowerMenu(UIFollowerSelectMenuController menu, UpgradeSystem.Type type, bool cancellable) =>
@@ -785,11 +820,9 @@ namespace GoatOverIP.Plugin.Runtime
         internal void OnSermonWheel(UISermonWheelController menu, InventoryItem.ITEM_TYPE currency) =>
             Relay(menu, CeremonyMenu.SermonCategory, (int)currency, true);
 
-        private static void SetMenuHidden(UIMenuBase menu, bool hidden)
+        private static void SetMenuUsable(UIMenuBase menu, bool usable)
         {
-            if (menu == null) return;
-            foreach (Canvas canvas in menu.GetComponentsInChildren<Canvas>(true)) canvas.enabled = !hidden;
-            if (menu.CanvasGroup != null) menu.CanvasGroup.interactable = !hidden;
+            if (menu != null && menu.CanvasGroup != null) menu.CanvasGroup.blocksRaycasts = usable;
         }
 
         private void TickHostMenu()
@@ -798,12 +831,11 @@ namespace GoatOverIP.Plugin.Runtime
             if (_menu.Menu == null || !_menu.Menu.gameObject.activeInHierarchy)
             {
                 _menu = null;
+                Altar.Unshare();
                 _book.CloseMenu();
                 return;
             }
-            // The host's player must not click what they cannot see.
-            SetMenuHidden(_menu.Menu, true);
-            MonoSingleton<UINavigatorNew>.Instance.Clear();
+            Altar.Share(_menu.Menu);
             if (_menu.Sent) return;
             _menu.Sent = true;
 
@@ -838,6 +870,7 @@ namespace GoatOverIP.Plugin.Runtime
             if (_menu == null || _menu.Menu == null || !_book.Answer(ceremony, sequence, value)) return;
             HostMenu open = _menu;
             _menu = null;
+            Altar.Unshare();
             switch (open.Menu)
             {
                 case UIFollowerSelectMenuController followers:
@@ -856,7 +889,7 @@ namespace GoatOverIP.Plugin.Runtime
                         return;
                     }
                     UnlockNode.Invoke(tree, new object[] { node });
-                    break;
+                    break; // Plays the unlock here too, and then closes by itself.
                 }
                 case UISermonWheelController wheel:
                     if (value >= 0)
@@ -867,6 +900,17 @@ namespace GoatOverIP.Plugin.Runtime
                     wheel.Hide(immediate: true);
                     break;
             }
+        }
+
+        internal static List<FollowerSelectEntry> Entries(List<KeyValuePair<int, int>> options)
+        {
+            var entries = new List<FollowerSelectEntry>(options.Count);
+            foreach (KeyValuePair<int, int> option in options)
+            {
+                FollowerInfo info = FollowerInfo.GetInfoByID(option.Key, includeDead: true);
+                if (info != null) entries.Add(new FollowerSelectEntry(info, (FollowerSelectEntry.Status)option.Value));
+            }
+            return entries;
         }
 
         // ---------------- CLIENT: MENUS ----------------
@@ -892,14 +936,9 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 case CeremonyMenu.Follower:
                 {
-                    var entries = new List<FollowerSelectEntry>(request.Options.Count);
-                    foreach (KeyValuePair<int, int> option in request.Options)
-                    {
-                        FollowerInfo info = FollowerInfo.GetInfoByID(option.Key, includeDead: true);
-                        if (info != null) entries.Add(new FollowerSelectEntry(info, (FollowerSelectEntry.Status)option.Value));
-                    }
                     UIFollowerSelectMenuController menu = MonoSingleton<UIManager>.Instance.FollowerSelectMenuTemplate.Instantiate();
-                    menu.Show(entries, false, (UpgradeSystem.Type)request.Type, true, request.Cancellable, true, false, false);
+                    _answering = menu;
+                    menu.Show(Entries(request.Options), false, (UpgradeSystem.Type)request.Type, true, request.Cancellable, true, false, false);
                     menu.OnFollowerSelected += info => Answer(info.ID);
                     menu.OnCancel += () => Answer(-1);
                     break;
@@ -908,16 +947,14 @@ namespace GoatOverIP.Plugin.Runtime
                 {
                     UpgradeSystem.DisciplePoints = 1;
                     UIUpgradePlayerTreeMenuController menu = MonoSingleton<UIManager>.Instance.ShowPlayerUpgradeTree();
-                    menu.OnUpgradeUnlocked += upgrade =>
-                    {
-                        UpgradeSystem.DisciplePoints = 0;
-                        Answer((int)upgrade);
-                    };
+                    _answering = _tree = menu;
+                    _treeAnswer = Answer;
                     break;
                 }
                 case CeremonyMenu.SermonCategory:
                 {
                     UISermonWheelController menu = MonoSingleton<UIManager>.Instance.SermonWheelTemplate.Instantiate();
+                    _answering = menu;
                     menu.Show((InventoryItem.ITEM_TYPE)request.Type);
                     menu.OnItemChosen += category => Answer((int)category);
                     menu.OnHide += () => Answer(-1);
@@ -1100,7 +1137,8 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 Id = id, Source = source, Copy = copy,
                 Facing = body.State.facingAngle, ScaleX = body.Spine.Skeleton.ScaleX,
-                Animation = track?.Animation?.Name, Loop = track != null && track.Loop
+                Animation = track?.Animation?.Name, Loop = track != null && track.Loop,
+                Hooded = body.Outfit != null && body.Outfit.IsHooded
             };
             // Cult followers already walk along through the world state; only copies need their position from here.
             if (copy)
@@ -1188,10 +1226,19 @@ namespace GoatOverIP.Plugin.Runtime
             if (pose.Copy) body.transform.position = new Vector3(pose.X, pose.Y, pose.Z);
             body.State.facingAngle = body.State.LookAngle = pose.Facing;
             body.Spine.Skeleton.ScaleX = pose.ScaleX;
+            SetHood(body, pose.Hooded);
             if (string.IsNullOrEmpty(pose.Animation) || body.Spine.AnimationState == null ||
                 body.Spine.AnimationState.GetCurrent(1)?.Animation?.Name == pose.Animation ||
                 body.Spine.Skeleton.Data.FindAnimation(pose.Animation) == null) return;
             body.SetBodyAnimation(pose.Animation, pose.Loop);
+        }
+
+        // The hood goes on in the middle of an animation, in a routine of whoever performs.
+        private static void SetHood(Follower body, bool hooded)
+        {
+            if (body.Outfit == null || body.Brain?.Info == null || body.Outfit.IsHooded == hooded) return;
+            body.OverridingOutfit = hooded;
+            body.Outfit.SetOutfit(body.Spine, body.Brain.Info.Outfit, body.Brain.Info.Necklace, hooded, Thought.None, FollowerHatType.None, setData: false);
         }
 
         private Follower FindDouble(CastPose pose)
@@ -1215,6 +1262,10 @@ namespace GoatOverIP.Plugin.Runtime
         private void StopWatching()
         {
             foreach (int id in new List<int>(_doubles.Keys)) RemoveDouble(id);
+            Sermon.Stop();
+            if (_baseline != null && !_session.IsHost)
+                foreach (Follower body in Follower.Followers)
+                    if (body != null && body.Outfit != null && body.Outfit.IsHooded) SetHood(body, false);
             if (_baseline != null && _church != null && _church == ChurchFollowerManager.Instance && Interaction_TempleAltar.Instance != null)
             {
                 for (int i = 0; i < _props.Length; i++) Apply(_props[i], _baseline[i]);
