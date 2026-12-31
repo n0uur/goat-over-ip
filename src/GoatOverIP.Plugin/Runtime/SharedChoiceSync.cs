@@ -74,7 +74,7 @@ namespace GoatOverIP.Plugin.Runtime
         private bool Connected => _runtime.Session.Phase == ConnectionPhase.InGame && _runtime.Session.HasRemotePlayers;
         private PlayerFarming Local => _runtime.RemotePlayers.LocalPlayer;
         private PlayerFarming Partner => _runtime.RemotePlayers.RemotePlayer;
-        private string PartnerName => _runtime.Session.LocalIsLamb ? "Goat" : "Lamb";
+        private string PartnerName => _runtime.Session.GetPrimaryRemote()?.Name ?? "Your partner";
 
         /// <summary>True while the partner's cards are on this screen.</summary>
         public bool IsWatching => _mirror != null;

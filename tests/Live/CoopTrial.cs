@@ -39,6 +39,7 @@ public sealed class CoopTrial : BaseUnityPlugin
         if (int.TryParse(Environment.GetEnvironmentVariable("GOIP_COOP_SEED"), out _replay))
             foreach (string method in new[] { "PrepareSeed", "SendStart" })
                 new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(CrusadeSyncService), method), new HarmonyMethod(typeof(CoopTrial), nameof(ReplaySeed)));
+        AccessTools.Field(FrameWatch, "Diagnose").SetValue(null, true);
         MP.Runtime.StartCoroutine(IgnoreInput());
         if (Speed > 1f)
         {
@@ -138,6 +139,8 @@ public sealed class CoopTrial : BaseUnityPlugin
     {
         LookAtTransition();
         LookAtScene();
+        CountMarker();
+        NoteSlowFrame();
         if (_watchable && Time.timeScale == Speed) Time.timeScale = 1f;
         if (!_watchable && Speed > 1f && !string.IsNullOrEmpty(_role) && Time.timeScale == 1f) Time.timeScale = Speed;
     }
@@ -191,6 +194,39 @@ public sealed class CoopTrial : BaseUnityPlugin
         if (_lastStep <= 0f || _lastKey == "pass" || _lastKey == "error" || Time.realtimeSinceStartup - _lastStep < 75f) return;
         Mark("error", $"Nothing happened for 75 s after '{_lastKey}'. Local: {Describe(Local)}. Partner: {Describe(Remote)}.");
     }
+    private float _lastFrameAt;
+    // Anything from three missing frames on can be seen.
+    private void NoteSlowFrame()
+    {
+        float now = Time.realtimeSinceStartup, took = now - _lastFrameAt;
+        if (_lastFrameAt > 0f && took > 0.05f && _role != null)
+            MP.Log.Info($"[trial] slow frame: {took * 1000f:F0} ms after '{_lastKey}'{(MMTransition.IsPlaying ? ", changing scene or room" : "")}, focused={Application.isFocused}");
+        _lastFrameAt = now;
+    }
+
+    private int _marked, _unmarked;
+    // The triangle over the Goat's head must not give away one that is not summoned yet.
+    private void CountMarker()
+    {
+        if (MP.Runtime == null || _role == null) return;
+        PlayerFarming goat = _host ? Remote : Local;
+        if (goat == null || goat.Spine == null || !goat.Spine.GetComponent<MeshRenderer>().forceRenderingOff) return;
+        if (goat.CoopIndicatorGoat.activeInHierarchy) _marked++;
+        else _unmarked++;
+    }
+
+    private IEnumerator CheckMarker()
+    {
+        yield return new WaitUntil(() => MP.Runtime.Arrival.Over);
+        yield return null;
+        yield return null;
+        bool shown = (_host ? Remote : Local).CoopIndicatorGoat.activeSelf, wanted = SettingsManager.Settings.Accessibility.CoopVisualIndicators;
+        MP.Log.Info($"[trial] the unseen Goat had its triangle for {_marked} frames and not for {_unmarked}; now {shown}, setting {wanted}");
+        // The very first frame may belong to the game.
+        if (_marked > 1 || _unmarked == 0) throw new Exception("The triangle gave the Goat away");
+        if (shown != wanted) throw new Exception("The triangle did not come back");
+    }
+
     // Some wait unseen above the room, or asleep, until a player comes close.
     private static string DescribeAmbush(Health enemy)
     {
@@ -324,12 +360,13 @@ public sealed class CoopTrial : BaseUnityPlugin
     private IEnumerator Steps()
     {
         // The tour of the rooms and the crusade (GOIP_COOP_ONLY=crusade) need no cult, only two players standing in one.
-        if (!Only("rooms") && !Only("crusade")) yield return Base();
+        if (!Only("rooms") && !Only("crusade") && !Only("ghost")) yield return Base();
         else yield return Meet();
         MP.Log.Info($"[trial] window really at {Screen.mainWindowPosition}, {Screen.width}x{Screen.height}");
         // GOIP_COOP_ONLY=join ends when the Goat has arrived, =cult when both are back from the Temple.
         if (Only("join") || Only("cult"))
         {
+            yield return CheckMarker();
             Mark("pass");
             yield break;
         }
@@ -494,6 +531,14 @@ public sealed class CoopTrial : BaseUnityPlugin
         yield return Arrive(biome, 0);
         _reading = true;
         yield return Clear(biome, 0);
+        // GOIP_COOP_ONLY=ghost ends after the first fight, in which every death on the client gets stuck.
+        if (Only("ghost"))
+        {
+            if (!_host) yield return StuckBodiesGo();
+            if (!_host && Application.platform == RuntimePlatform.OSXPlayer) yield return BrokenFrameTimer();
+            Mark("pass");
+            yield break;
+        }
         _fighting = true;
         yield return Revive();
         _fighting = false;
@@ -1310,6 +1355,52 @@ public sealed class CoopTrial : BaseUnityPlugin
         return string.Join(";", map.nodes.Select(n => $"{n.point}{n.nodeType}/{n.blueprint.name}/{n.Hidden}>{string.Join("", n.outgoing)}")) + "|" + string.Join("", map.path);
     }
 
+    private readonly List<Health> _stuck = new List<Health>();
+
+    // Stands in for native death code that fails halfway: the body is never destroyed.
+    private void BreakDeaths()
+    {
+        foreach (Health health in Enemies())
+            health.OnDie += (attacker, location, victim, type, flags) =>
+            {
+                _stuck.Add(victim);
+                throw new InvalidOperationException("Broken on purpose by the trial");
+            };
+    }
+
+    private static readonly Type FrameWatch = AccessTools.TypeByName("GoatOverIP.Plugin.Runtime.MacFrameWatch");
+
+    // Without its timer the game would stand still until somebody clicks another window.
+    private static IEnumerator BrokenFrameTimer()
+    {
+        // First with only the slow fallback, which also shows that the break is real, then as players have it.
+        foreach (bool fallback in new[] { true, false })
+        {
+            AccessTools.Field(FrameWatch, "OnlyThread").SetValue(null, fallback);
+            yield return new WaitForSecondsRealtime(1f);
+            float before = Time.realtimeSinceStartup;
+            AccessTools.Method(FrameWatch, "BreakTimer").Invoke(null, null);
+            yield return null;
+            yield return null;
+            float still = Time.realtimeSinceStartup - before;
+            MP.Log.Info($"[trial] broken frame timer, fallback={fallback}: stood still for {still:F3} s, focused={Application.isFocused}");
+            if (fallback && still < 1.5f) throw new Exception("The frame timer was not broken");
+            if (still > (fallback ? 5f : 0.25f)) throw new Exception("The frame timer came back too late");
+        }
+    }
+
+    private IEnumerator StuckBodiesGo()
+    {
+        if (_stuck.Count == 0) throw new Exception("No death was broken");
+        List<Health> Standing() => _stuck.Where(h => h != null && h.gameObject.activeInHierarchy).ToList();
+        for (float end = Time.realtimeSinceStartup + 10f; Standing().Count > 0;)
+        {
+            if (Time.realtimeSinceStartup > end) throw new Exception($"Ghosts: {string.Join(", ", Standing().Select(h => h.name))}");
+            yield return null;
+        }
+        MP.Log.Info($"[trial] {_stuck.Count} broken deaths, no ghosts left");
+    }
+
     // The door at the end of a floor opens the adventure map. The host picks, both go.
     private IEnumerator ChooseBossFloor(BiomeGenerator biome)
     {
@@ -1496,6 +1587,7 @@ public sealed class CoopTrial : BaseUnityPlugin
         if (ReadPartner("enemies" + step) != Read(FileName(_role, "enemies" + step))) throw new Exception("Different enemies");
 
         yield return Ambush(step);
+        if (!_host && Only("ghost")) BreakDeaths();
         int kills = DataManager.Instance.KillsInGame, fallen = 0;
         Local.health.enabled = true;
         // Each player strikes through the native damage call until the room is clear.

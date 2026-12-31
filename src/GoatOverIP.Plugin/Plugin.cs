@@ -42,6 +42,7 @@ namespace GoatOverIP.Plugin
             runtimeObj.hideFlags = HideFlags.HideAndDontSave;
             Runtime = runtimeObj.AddComponent<MultiplayerRuntime>();
             Runtime.Initialize(Options, Log);
+            MacFrameWatch.Start(Log);
 
             Application.quitting += OnApplicationQuitting;
         }
@@ -50,6 +51,7 @@ namespace GoatOverIP.Plugin
         {
             Application.quitting -= OnApplicationQuitting;
             Log?.Info("Application quitting; shutting down multiplayer runtime.");
+            MacFrameWatch.Stop();
             Runtime?.Shutdown();
             _harmony?.UnpatchSelf();
             Log?.Dispose();

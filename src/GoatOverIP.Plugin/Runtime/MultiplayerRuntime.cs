@@ -206,7 +206,7 @@ namespace GoatOverIP.Plugin.Runtime
 
             Session.Role = SessionRole.Host;
             Session.LocalPlayerId = ProtocolConstants.HostPlayerId;
-            Session.LocalPlayerName = string.IsNullOrEmpty(_options.PlayerName) ? "Lamb" : _options.PlayerName;
+            Session.LocalPlayerName = OwnName("Lamb");
             Session.Phase = IsInPlayableWorld() ? ConnectionPhase.InGame : ConnectionPhase.Connecting;
             Session.StatusMessage = $"Hosting on UDP :{port}";
             Pause.Clear();
@@ -236,8 +236,7 @@ namespace GoatOverIP.Plugin.Runtime
 
             Session.Role = SessionRole.Host;
             Session.LocalPlayerId = ProtocolConstants.HostPlayerId;
-            string steamName = SteamFriends.GetPersonaName();
-            Session.LocalPlayerName = !string.IsNullOrEmpty(steamName) ? steamName : "Lamb";
+            Session.LocalPlayerName = OwnName("Lamb");
             Session.Phase = IsInPlayableWorld() ? ConnectionPhase.InGame : ConnectionPhase.Connecting;
             Session.StatusMessage = "Creating Steam Lobby...";
             Pause.Clear();
@@ -299,10 +298,7 @@ namespace GoatOverIP.Plugin.Runtime
         {
             Session.Role = SessionRole.Client;
             Session.LocalPlayerId = ProtocolConstants.FirstClientPlayerId;
-            string steamName = IsSteamAvailable ? SteamFriends.GetPersonaName() : string.Empty;
-            Session.LocalPlayerName = !string.IsNullOrEmpty(steamName)
-                ? steamName
-                : (string.IsNullOrEmpty(_options.PlayerName) || _options.PlayerName == "Lamb" ? "Goat" : _options.PlayerName);
+            Session.LocalPlayerName = OwnName("Goat");
             Session.Phase = ConnectionPhase.Connecting;
             Session.StatusMessage = status;
             ShowToast(status);
@@ -323,6 +319,14 @@ namespace GoatOverIP.Plugin.Runtime
             return steam;
         }
 
+        // --mp-name first, then Steam, also for a connection that does not go through Steam.
+        private string OwnName(string animal)
+        {
+            if (!string.IsNullOrEmpty(_options.PlayerName)) return _options.PlayerName;
+            string steamName = IsSteamAvailable ? SteamFriends.GetPersonaName() : null;
+            return string.IsNullOrWhiteSpace(steamName) ? animal : steamName;
+        }
+
         public bool StartClient(string ip, int port)
         {
             Disconnect("Starting Client");
@@ -339,7 +343,7 @@ namespace GoatOverIP.Plugin.Runtime
 
             Session.Role = SessionRole.Client;
             Session.LocalPlayerId = ProtocolConstants.FirstClientPlayerId;
-            Session.LocalPlayerName = string.IsNullOrEmpty(_options.PlayerName) || _options.PlayerName == "Lamb" ? "Goat" : _options.PlayerName;
+            Session.LocalPlayerName = OwnName("Goat");
             Session.Phase = ConnectionPhase.Connecting;
             Session.StatusMessage = $"Connecting to {ip}:{port}...";
 
@@ -451,6 +455,7 @@ namespace GoatOverIP.Plugin.Runtime
         private void Update()
         {
             Application.runInBackground = true;
+            MacFrameWatch.Frame();
 
             // Register global Steam Friend Invite listener once Steam initializes.
             if (!_steamInviteRegistered && IsSteamAvailable)

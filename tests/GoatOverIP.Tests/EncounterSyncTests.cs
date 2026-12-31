@@ -104,6 +104,31 @@ namespace GoatOverIP.Tests
         }
 
         [Fact]
+        public void Corpse_IsOverdueOnce_AndOnlyAfterTheHostLostItsOwn()
+        {
+            CorpseWatch corpses = new CorpseWatch(3f);
+            corpses.Died(1);
+            Assert.Empty(corpses.TakeOverdue(1000f));
+            corpses.HostLost(1, 1000f);
+            // A repeated message does not extend the wait.
+            corpses.HostLost(1, 1002f);
+            Assert.Empty(corpses.TakeOverdue(1002.9f));
+            Assert.Equal(new[] { 1 }, corpses.TakeOverdue(1003f));
+            Assert.Empty(corpses.TakeOverdue(2000f));
+        }
+
+        [Fact]
+        public void Corpse_ThatWasRaisedOrNeverDied_IsLeftAlone()
+        {
+            CorpseWatch corpses = new CorpseWatch(3f);
+            corpses.Died(1);
+            corpses.HostLost(1, 0f);
+            corpses.Forget(1);
+            corpses.HostLost(2, 0f);
+            Assert.Empty(corpses.TakeOverdue(100f));
+        }
+
+        [Fact]
         public void Ledger_DespawnIsFinal_EvenBeforeALateSpawn()
         {
             EnemyLedger ledger = InRoom(1);

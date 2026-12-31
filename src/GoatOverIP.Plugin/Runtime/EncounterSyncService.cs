@@ -22,6 +22,8 @@ namespace GoatOverIP.Plugin.Runtime
         private const float BindDistance = 4f;
         // An enemy this machine made on its own and the host never announced.
         private const float StrayLifetime = 3f;
+        // How much longer than on the host a body may lie around here, in game time.
+        private const float CorpseGrace = 3f;
 
         internal sealed class Enemy
         {
@@ -79,6 +81,9 @@ namespace GoatOverIP.Plugin.Runtime
         private bool _partnerListening;
         private readonly KillCredits _credits = new KillCredits();
         private readonly List<EnemyMotion> _motion = new List<EnemyMotion>();
+        // Enemies whose death the partner was told about, until their bodies are gone.
+        private readonly Dictionary<int, Health> _bodies = new Dictionary<int, Health>();
+        private readonly List<int> _lostBodies = new List<int>();
         private (string Path, int Round, int Total, bool Completed)? _lastRound;
         // The running room's MiniBossManager or OtherMinibossManager.
         private MonoBehaviour _bossManager;
@@ -89,6 +94,8 @@ namespace GoatOverIP.Plugin.Runtime
 
         // Client.
         private readonly EnemyLedger _ledger = new EnemyLedger();
+        private readonly CorpseWatch _corpses = new CorpseWatch(CorpseGrace);
+        private readonly Dictionary<int, Health> _corpseHealth = new Dictionary<int, Health>();
         private readonly Dictionary<string, RoundProgress> _rounds = new Dictionary<string, RoundProgress>();
         private readonly Dictionary<int, float> _strays = new Dictionary<int, float>();
         // Enemies this machine's own scripts sent through a spawn portal. They are inactive until it opens.
@@ -308,6 +315,9 @@ namespace GoatOverIP.Plugin.Runtime
             _dead.Clear();
             _weapons.Clear();
             _credits.Clear();
+            _bodies.Clear();
+            _corpses.Clear();
+            _corpseHealth.Clear();
             _ledger.Clear();
             _rounds.Clear();
             _strays.Clear();
@@ -388,6 +398,21 @@ namespace GoatOverIP.Plugin.Runtime
             }
             _mirror.Open = _partnerListening;
             _mirror.HostTick();
+            if (_partnerListening) AnnounceLostBodies();
+        }
+
+        private void AnnounceLostBodies()
+        {
+            if (_bodies.Count == 0) return;
+            _lostBodies.Clear();
+            foreach (var body in _bodies)
+                // One that was raised from the dead is registered under a new id by now.
+                if (body.Value == null || IsPooled(body.Value) || !body.Value.gameObject.activeInHierarchy || body.Value.HP > 0f) _lostBodies.Add(body.Key);
+            foreach (int id in _lostBodies)
+            {
+                _bodies.Remove(id);
+                SendDespawn(id);
+            }
         }
 
         private void CollectUnknown()
@@ -458,12 +483,14 @@ namespace GoatOverIP.Plugin.Runtime
             _enemies.Remove(enemy.Id);
             if (!ReferenceEquals(enemy.Health, null)) _byHealth.Remove(enemy.Health.GetInstanceID());
             RefreshSkeletons();
-            if (_partnerListening)
-            {
-                NetWriter w = Begin(EncounterMessage.Despawn, 16);
-                w.WriteInt32(enemy.Id);
-                Send(w);
-            }
+            if (_partnerListening) SendDespawn(enemy.Id);
+        }
+
+        private void SendDespawn(int id)
+        {
+            NetWriter w = Begin(EncounterMessage.Despawn, 16);
+            w.WriteInt32(id);
+            Send(w);
         }
 
         private static bool IsPooled(Component component) =>
@@ -639,6 +666,7 @@ namespace GoatOverIP.Plugin.Runtime
                 enemy.Vitals.TotalHp = victim.totalHP;
             }
             if (!_partnerListening) return;
+            if (hit.Died) _bodies[enemy.Id] = victim;
             hit.Room = _room;
             hit.Id = enemy.Id;
             hit.Sequence = ++_nextHit;
@@ -776,6 +804,8 @@ namespace GoatOverIP.Plugin.Runtime
                     _enemies.TryGetValue(id, out Enemy enemy);
                     if (_ledger.Remove(id) && enemy?.Health != null) TakeAway(enemy.Health);
                     if (enemy != null) Detach(enemy);
+                    // Died here before: its own death has a little longer to finish.
+                    _corpses.HostLost(id, Time.time);
                     break;
                 }
                 case EncounterMessage.Vitals:
@@ -972,6 +1002,7 @@ namespace GoatOverIP.Plugin.Runtime
         {
             EnemyDescriptor descriptor = arrival.Descriptor;
             _dead.Remove(health.GetInstanceID());
+            ForgetCorpse(health);
             _strays.Remove(health.GetInstanceID());
             _awaited.Remove(health.gameObject);
             Enemy enemy = new Enemy
@@ -1106,8 +1137,40 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 _dead.Add(health.GetInstanceID());
                 Detach(enemy);
+                // A boss' death is a scene of its own that must not be cut off.
+                if (!health.CompareTag("Boss") && enemy.Unit?.IsBoss != true)
+                {
+                    ForgetCorpse(health);
+                    _corpses.Died(enemy.Id);
+                    _corpseHealth[enemy.Id] = health;
+                }
             }
             return decision;
+        }
+
+        // This object is a living enemy again, or died anew under another id.
+        private void ForgetCorpse(Health health)
+        {
+            foreach (var corpse in _corpseHealth)
+            {
+                if (!ReferenceEquals(corpse.Value, health)) continue;
+                _corpses.Forget(corpse.Key);
+                _corpseHealth.Remove(corpse.Key);
+                return;
+            }
+        }
+
+        private void ClearStuckCorpses()
+        {
+            foreach (int id in _corpses.TakeOverdue(Time.time))
+            {
+                if (!_corpseHealth.TryGetValue(id, out Health health)) continue;
+                _corpseHealth.Remove(id);
+                // Usually the native death has cleared it away already.
+                if (health == null || IsPooled(health) || !health.gameObject.activeInHierarchy) continue;
+                _log.Warn($"[ENCOUNTER] {health.name} (id {id}) is gone on the host but its death got stuck here; removing the body.");
+                TakeAway(health);
+            }
         }
 
         internal void AfterRepeatedHit(Health health, float hp)
@@ -1134,6 +1197,7 @@ namespace GoatOverIP.Plugin.Runtime
             _mirror.ClientTick();
             if (!_ledger.HasRoster || Time.unscaledTime < _nextSweep) return;
             _nextSweep = Time.unscaledTime + 0.5f;
+            ClearStuckCorpses();
             _awaited.RemoveAll(go => go == null || go.activeInHierarchy);
             _healths.Clear();
             foreach (Health health in Health.allUnits)

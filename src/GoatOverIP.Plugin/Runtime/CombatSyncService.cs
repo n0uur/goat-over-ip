@@ -425,7 +425,17 @@ namespace GoatOverIP.Plugin.Runtime
                 (hidden ??= new List<Health>()).Add(Health.team2[i]);
                 Health.team2.RemoveAt(i);
             }
-            bool died = Repeat(victim, hit);
+            bool died;
+            try
+            {
+                died = Repeat(victim, hit);
+            }
+            catch (Exception e)
+            {
+                // The body stays until the host's is gone; EncounterSyncService clears it away then.
+                _log.Error($"[COMBAT] The native death of {victim?.name} failed: {e}");
+                died = true;
+            }
             if (hidden != null)
                 foreach (Health other in hidden)
                     if (other != null && other.isActiveAndEnabled && other.team == Health.Team.Team2 && !Health.team2.Contains(other)) Health.team2.Add(other);

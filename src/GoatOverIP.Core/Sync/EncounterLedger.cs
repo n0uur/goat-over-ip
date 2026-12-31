@@ -99,6 +99,37 @@ namespace GoatOverIP.Core.Sync
         public List<int> Known() => new List<int>(_entries.Keys);
     }
 
+    // Client: enemies that died here and whose bodies the native death should clear away. When the host's body is gone
+    // and ours still stands after a grace period, the native death got stuck.
+    public sealed class CorpseWatch
+    {
+        private readonly float _grace;
+        // Id to the time its body has to be gone by; infinite while the host still shows one.
+        private readonly Dictionary<int, float> _deadlines = new Dictionary<int, float>();
+
+        public CorpseWatch(float grace) => _grace = grace;
+
+        public void Died(int id) => _deadlines[id] = float.PositiveInfinity;
+
+        public void HostLost(int id, float now)
+        {
+            if (_deadlines.TryGetValue(id, out float deadline) && float.IsPositiveInfinity(deadline)) _deadlines[id] = now + _grace;
+        }
+
+        // Bodies that are overdue. Each is reported once.
+        public List<int> TakeOverdue(float now)
+        {
+            var overdue = new List<int>();
+            foreach (var pair in _deadlines)
+                if (now >= pair.Value) overdue.Add(pair.Key);
+            foreach (int id in overdue) _deadlines.Remove(id);
+            return overdue;
+        }
+
+        public void Forget(int id) => _deadlines.Remove(id);
+        public void Clear() => _deadlines.Clear();
+    }
+
     public struct LocalEnemy
     {
         public string Name;

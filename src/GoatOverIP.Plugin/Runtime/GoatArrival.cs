@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using GoatOverIP.Core.Net;
+using HarmonyLib;
 using MMTools;
 using UnityEngine;
 
@@ -22,7 +23,9 @@ namespace GoatOverIP.Plugin.Runtime
         private readonly Action<byte[], DeliveryMode> _send;
         private readonly FileLogger _log;
         private readonly List<Renderer> _hidden = new List<Renderer>();
+        private static readonly AccessTools.FieldRef<PlayerFarming, bool> MarkerVisible = AccessTools.FieldRefAccess<PlayerFarming, bool>("isCoopIndicatorVisible");
         private PlayerFarming _hiddenGoat;
+        private bool _markerWasVisible;
         private bool _expected, _ready, _told;
         private float _since, _freeSince;
         private Coroutine _show;
@@ -122,7 +125,7 @@ namespace GoatOverIP.Plugin.Runtime
                 else if (!_told && now - _since > TellAfter)
                 {
                     _told = true;
-                    _runtime.ShowToast("The Lamb is busy and will summon you in a moment.");
+                    _runtime.ShowToast($"{_runtime.Session.GetPrimaryRemote()?.Name ?? "Your partner"} is busy and will summon you in a moment.");
                 }
                 return;
             }
@@ -157,8 +160,15 @@ namespace GoatOverIP.Plugin.Runtime
         {
             PlayerFarming goat = Goat;
             if (goat == null) return;
-            if (_hiddenGoat != goat) Reveal();
-            _hiddenGoat = goat;
+            if (_hiddenGoat != goat)
+            {
+                Reveal();
+                _hiddenGoat = goat;
+                _markerWasVisible = MarkerVisible(goat);
+            }
+            // The numbered triangle overhead is no Renderer. The game shows it every frame that this allows.
+            goat.SetCoopIndicatorVisibility(false);
+            if (goat.CoopIndicatorGoat != null) goat.CoopIndicatorGoat.SetActive(false);
             foreach (Renderer part in goat.GetComponentsInChildren<Renderer>(false))
             {
                 if (part.forceRenderingOff) continue;
@@ -171,6 +181,7 @@ namespace GoatOverIP.Plugin.Runtime
         {
             foreach (Renderer part in _hidden) if (part != null) part.forceRenderingOff = false;
             _hidden.Clear();
+            if (_hiddenGoat != null) _hiddenGoat.SetCoopIndicatorVisibility(_markerWasVisible);
             _hiddenGoat = null;
         }
 

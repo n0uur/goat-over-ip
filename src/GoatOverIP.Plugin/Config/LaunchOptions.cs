@@ -129,11 +129,6 @@ namespace GoatOverIP.Plugin.Config
                 }
             }
 
-            if (string.IsNullOrEmpty(opts.PlayerName))
-            {
-                opts.PlayerName = opts.AutoRole == SessionRole.Client ? "Goat" : "Lamb";
-            }
-
             if (string.IsNullOrEmpty(opts.LogDirectory))
             {
                 opts.LogDirectory = Path.Combine(BepInEx.Paths.BepInExRootPath, "GoatOverIPLogs");
