@@ -1,7 +1,5 @@
 using GoatOverIP.Plugin.Runtime;
 using HarmonyLib;
-using Lamb.UI.Rituals;
-using UnityEngine;
 
 namespace GoatOverIP.Plugin.Patches
 {
@@ -67,14 +65,12 @@ namespace GoatOverIP.Plugin.Patches
             if (__result && Woolhaven.Withholds(Types)) __result = false;
         }
 
+        // Rewards are drawn from what is not unlocked yet. The game's own list of exceptions leaves some of these out.
         [HarmonyPostfix]
-        [HarmonyPatch(typeof(UIRitualsMenuController), nameof(UIRitualsMenuController.Show), typeof(UpgradeSystem.Type), typeof(bool), typeof(bool))]
-        private static void RitualsMenu_Postfix(RectTransform ____dlcRitualsContent, RectTransform ____dlcRitualsDivider, GameObject ____dlcRitualsTitle)
+        [HarmonyPatch(typeof(DataManager), nameof(DataManager.OnDecorationBlacklist))]
+        private static void DecorationReward_Postfix(StructureBrain.TYPES type, ref bool __result)
         {
-            if (!Woolhaven.ShowsRituals(Plugin.Runtime.SplitLocationSync.IsWatchingAltar) || !UpgradeSystem.UnlockedUpgrades.Exists(Ritual.MAJOR_DLC_RITUALS.Contains)) return;
-            ____dlcRitualsContent.gameObject.SetActive(true);
-            ____dlcRitualsDivider.gameObject.SetActive(true);
-            ____dlcRitualsTitle.SetActive(true);
+            if (!__result && Woolhaven.Withholds(type)) __result = true;
         }
 
         // Allow launching a 2nd local instance cleanly with --mp-no-steam without SteamAPI restart/conflicts.

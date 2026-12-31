@@ -21,23 +21,14 @@ namespace GoatOverIP.Plugin.Runtime
         /// <summary>One of the two does not own it.</summary>
         internal static bool IsAside => _aside || Plugin.Runtime?.Session?.IsClient == true && !GameManager.AuthenticateMajorDLC();
 
-        // The first gifts at the shrine give a ritual and a few decorations before Woolhaven begins. Those stay with the one who owns it:
-        // the other sees them, but cannot choose them.
+        // The first gifts at the shrine give a few decorations before Woolhaven begins, and the build menu does not ask whether the cult has
+        // it. While it is aside neither player can build them. What stands stays, and so do the unlocks.
         private static HashSet<StructureBrain.TYPES> _decorations;
 
-        /// <summary>A guest who does not own it cannot build its decorations.</summary>
         internal static bool Withholds(StructureBrain.TYPES type)
         {
-            if (Plugin.Runtime?.Session?.IsClient != true) return false;
             _decorations ??= new HashSet<StructureBrain.TYPES>(DataManager.DecorationsForType(DataManager.DecorationType.Major_DLC));
-            return _decorations.Contains(type) && !GameManager.AuthenticateMajorDLC();
-        }
-
-        /// <summary>The host's list of rituals has those of Woolhaven, here and where the guest looks on. The guest's own does not.</summary>
-        internal static bool ShowsRituals(bool partners)
-        {
-            if (!IsAside) return false;
-            return Plugin.Runtime.Session.IsHost ? !partners && GameManager.AuthenticateMajorDLC() : partners;
+            return _decorations.Contains(type) && IsAside;
         }
 
         /// <summary>Host, once a guest is let in and before the cult is sent. True when there was something to put aside.</summary>
