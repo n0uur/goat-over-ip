@@ -159,7 +159,7 @@ namespace GoatOverIP.Plugin.Runtime
             state = default;
             if (!Connected) return true;
             if (victim.isPlayer) return BeforePlayerDamage(victim, damage, attacker, location, type, immediately, flags, ref result, ref state);
-            if (!EncounterSyncService.InDungeon) return true;
+            if (!EncounterSyncService.InDungeon) return BeforePropDamage(victim, attacker, ref result, ref state);
             if (_repeating && victim == _repeatVictim) return true;
 
             PlayerFarming by = PlayerOf(attacker);
@@ -185,6 +185,23 @@ namespace GoatOverIP.Plugin.Runtime
             Enter(victim, ref state);
             if (Encounter.IsWeapon(victim) || victim.team == Health.Team.Neutral) state.PropHit = true;
             else state.EnemyHit = _session.IsHost;
+            return true;
+        }
+
+        // Outside dungeons: grass, pots and the like. The partner's avatar walks and rolls here only for show, what it really breaks is
+        // told by its own machine. Buildings, trees and rubble of the cult are StructureSyncService's.
+        private bool BeforePropDamage(Health victim, GameObject attacker, ref bool result, ref DamageState state)
+        {
+            if (victim.team != Health.Team.Neutral || _applyingPartnerHit || victim.GetComponentInParent<Structure>() != null) return true;
+            PlayerFarming by = PlayerOf(attacker);
+            if (by == null) return true;
+            if (by == Partner)
+            {
+                result = true;
+                return false;
+            }
+            Enter(victim, ref state);
+            state.PropHit = true;
             return true;
         }
 
@@ -589,7 +606,7 @@ namespace GoatOverIP.Plugin.Runtime
 
         private void SendBroken(Health prop, bool own, Vector3 location, Health.AttackTypes type)
         {
-            if (Encounter.Room == 0) return;
+            if (Encounter.Room == 0 && EncounterSyncService.InDungeon) return;
             NetWriter w = Encounter.Begin(EncounterMessage.BreakableBroken, 96);
             w.WriteString(EncounterValues.PathOf(prop.transform));
             w.WriteString(EncounterValues.PlainName(prop.name));
@@ -774,7 +791,7 @@ namespace GoatOverIP.Plugin.Runtime
                     if (current) ReceiveHazardStruck(r);
                     return true;
                 case EncounterMessage.BreakableBroken:
-                    if (current) ReceiveBroken(r);
+                    if (current || room == 0 && Encounter.Room == 0 && !EncounterSyncService.InDungeon && Partner != null && Partner.gameObject.activeInHierarchy) ReceiveBroken(r);
                     return true;
                 case EncounterMessage.CurseCast:
                     if (current) ReceiveCurse(r);
