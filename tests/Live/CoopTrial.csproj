@@ -10,6 +10,6 @@
   <ItemGroup>
     <ProjectReference Include="../../src/GoatOverIP.Plugin/GoatOverIP.Plugin.csproj" />
     <Reference Include="$(GameDir)\BepInEx\core\BepInEx.dll;$(GameDir)\BepInEx\core\0Harmony.dll" Private="false" />
-    <Reference Include="$(ManagedDir)\Assembly-CSharp.dll;$(ManagedDir)\Assembly-CSharp-firstpass.dll;$(ManagedDir)\UnityEngine.dll;$(ManagedDir)\UnityEngine.CoreModule.dll;$(ManagedDir)\UnityEngine.Physics2DModule.dll;$(ManagedDir)\UnityEngine.UI.dll;$(ManagedDir)\UnityEngine.UIModule.dll;$(ManagedDir)\UnityEngine.ScreenCaptureModule.dll;$(ManagedDir)\spine-unity.dll;$(ManagedDir)\Sirenix.Serialization.dll;$(ManagedDir)\Unity.TextMeshPro.dll;$(ManagedDir)\Rewired_Core.dll;$(ManagedDir)\Unity.Addressables.dll;$(ManagedDir)\Unity.ResourceManager.dll" Private="false" />
+    <Reference Include="$(ManagedDir)\Assembly-CSharp.dll;$(ManagedDir)\Assembly-CSharp-firstpass.dll;$(ManagedDir)\UnityEngine.dll;$(ManagedDir)\UnityEngine.CoreModule.dll;$(ManagedDir)\UnityEngine.Physics2DModule.dll;$(ManagedDir)\UnityEngine.ParticleSystemModule.dll;$(ManagedDir)\UnityEngine.UI.dll;$(ManagedDir)\UnityEngine.UIModule.dll;$(ManagedDir)\UnityEngine.ScreenCaptureModule.dll;$(ManagedDir)\spine-unity.dll;$(ManagedDir)\Sirenix.Serialization.dll;$(ManagedDir)\Unity.TextMeshPro.dll;$(ManagedDir)\Rewired_Core.dll;$(ManagedDir)\Unity.Addressables.dll;$(ManagedDir)\Unity.ResourceManager.dll" Private="false" />
   </ItemGroup>
 </Project>

@@ -57,12 +57,34 @@ public sealed partial class CoopTrial
         }
     }
 
+    // How every menu leaves the screen, on both machines.
+    private static readonly List<string> Closings = new List<string>();
+    private static void NoteClosing(UIMenuBase __instance, bool immediate)
+    {
+        string closing = $"{__instance.GetType().Name} {(immediate ? "at once" : "fades")}";
+        Closings.Add(closing);
+        MP.Log.Info($"[trial] closes: {closing}");
+    }
+
+    // After a purchase the menu goes once, in the same way for both.
+    private IEnumerator LeavesOnce(string key, System.Type menu)
+    {
+        yield return new WaitForSecondsRealtime(1.5f);
+        string way = Closings.LastOrDefault(one => one.StartsWith(menu.Name + " ")) ?? "never";
+        MP.Log.Info($"[trial] after {key}: {way}");
+        Mark("leaves-" + key, way);
+        yield return new WaitUntil(() => Partner("leaves-" + key));
+        if (way != ReadPartner("leaves-" + key) || !way.EndsWith("at once")) throw new System.Exception($"After {key}: {way} here, {ReadPartner("leaves-" + key)} there");
+        Closings.Clear();
+    }
+
     private IEnumerator Ceremonies()
     {
+        new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(UIMenuBase), nameof(UIMenuBase.Hide)), new HarmonyMethod(typeof(CoopTrial), nameof(NoteClosing)));
         MP.Log.Info($"[trial] center={ChurchFollowerManager.Instance.RitualCenterPosition.position:F1} door={ChurchFollowerManager.Instance.DoorPosition.position:F1}");
         StartCoroutine(WatchCongregation());
         StartCoroutine(WatchShow());
-        new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(RewiredUIInputSource), nameof(RewiredUIInputSource.GetAcceptButtonHeld)),
+        new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(RewiredGameplayInputSource), nameof(RewiredGameplayInputSource.GetInteractButtonHeld)),
             postfix: new HarmonyMethod(typeof(CoopTrial), nameof(PressAccept)));
         new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(RewiredUIInputSource), nameof(RewiredUIInputSource.GetCancelButtonDown)),
             postfix: new HarmonyMethod(typeof(CoopTrial), nameof(PressCancel)));
@@ -138,6 +160,7 @@ public sealed partial class CoopTrial
         yield return Within(6f, () => menu.CanvasGroup != null && !menu.CanvasGroup.interactable, "The new fleece does not move to the middle");
         yield return new WaitForSecondsRealtime(1.6f);
         yield return HoldAccept("buy", _host);
+        yield return LeavesOnce("buy", typeof(UIPlayerUpgradesMenuController));
         yield return Leave("the new fleece", _host);
         _sameBefore = null;
         yield return Same("bought", () => $"{DataManager.Instance.UnlockedFleeces.Contains(blue)}:{DataManager.Instance.PlayerFleece}:{Fleece(_host ? Local : Remote)}");
@@ -177,6 +200,7 @@ public sealed partial class CoopTrial
         yield return Within(6f, () => menu.CanvasGroup != null && !menu.CanvasGroup.interactable, "The upgrade does not move to the middle");
         yield return new WaitForSecondsRealtime(1.6f);
         yield return HoldAccept("temple", _host);
+        yield return LeavesOnce("temple", typeof(UICultUpgradesMenuController));
         // The scene, and then the altar opens this menu by itself.
         UICultUpgradesMenuController again = null;
         yield return Within(40f, () => (again = FindObjectOfType<UICultUpgradesMenuController>()) != null && again != menu, "The temple menu does not come back");
@@ -397,17 +421,33 @@ public sealed partial class CoopTrial
     }
 
     // The button is held on one machine, and both see it.
+    // With the action button, as somebody with a mouse does. The lines that rush in belong to it for both.
     private IEnumerator HoldAccept(string key, bool opens)
     {
         _sawHold = 0f;
+        ParticleSystem lines = null;
+        bool window = false;
+        int most = 0;
         Mark("hold-" + key);
         yield return new WaitUntil(() => Partner("hold-" + key));
         _pressing = opens;
         yield return new WaitForSecondsRealtime(1.2f);
         ScreenCapture.CaptureScreenshot(FileName(_role, $"hold-{key}.png"));
-        yield return new WaitForSecondsRealtime(3.5f);
+        for (float end = Time.realtimeSinceStartup + 3.5f; Time.realtimeSinceStartup < end;)
+        {
+            var overlay = lines == null ? FindObjectOfType<UIUpgradeUnlockOverlayControllerBase>() : null;
+            if (overlay != null)
+            {
+                window = true;
+                lines = (ParticleSystem)AccessTools.Field(typeof(UIUpgradeUnlockOverlayControllerBase), "_particleSystem").GetValue(overlay);
+            }
+            if (lines != null) most = Mathf.Max(most, lines.particleCount);
+            yield return null;
+        }
         _pressing = false;
-        MP.Log.Info($"[trial] {key} held: {_sawHold:F2}");
+        MP.Log.Info($"[trial] {key} held: {_sawHold:F2}, {(window ? $"at most {most} lines" : "no window")}, opens {opens}");
+        if (key.EndsWith(nameof(UIUpgradePlayerTreeMenuController)) && !window) throw new System.Exception($"No window for {key}");
+        if (window && most == 0) throw new System.Exception($"No lines rush in while {key} is held, opens {opens}");
         if (!opens && _sawHold < 1f) throw new System.Exception($"The hold for {key} was only shown up to {_sawHold:F2}");
     }
 
@@ -441,6 +481,7 @@ public sealed partial class CoopTrial
         if (opens) AccessTools.Method(menu.GetType(), "UpgradeItemSelected").Invoke(menu, new object[] { item });
         yield return new WaitForSecondsRealtime(1.6f);
         yield return HoldAccept(key, opens);
+        yield return LeavesOnce(key, typeof(UIPlayerUpgradesMenuController));
         yield return Leave(key, opens);
         yield return Within(5f, () => DataManager.Instance.UnlockedUpgrades.Count == upgrades + 1, $"{DataManager.Instance.UnlockedUpgrades.Count - upgrades} abilities came out of {key}");
         Mark("done-" + key);
@@ -466,6 +507,7 @@ public sealed partial class CoopTrial
         string key = $"{(hostOpens ? "host" : "guest")}-{kind.Name}";
         bool opens = _host == hostOpens;
         yield return Within(20f, () => FreeInTemple, $"Not free before {key}");
+        Closings.Clear();
         if (_host)
         {
             DataManager.Instance.NextRitualFree = true;
@@ -555,6 +597,12 @@ public sealed partial class CoopTrial
         MP.Log.Info($"[trial] after {key}: {more} more upgrades, input={MonoSingleton<UINavigatorNew>.Instance.AllowInputOnlyFromPlayer}");
         if (MonoSingleton<UINavigatorNew>.Instance.AllowInputOnlyFromPlayer == Remote) throw new System.Exception($"This player's buttons still belong to the partner after {key}");
         if (MonoSingleton<UINavigatorNew>.Instance.LockInput || MonoSingleton<UINavigatorNew>.Instance.LockNavigation) throw new System.Exception($"Menus stay locked after {key}");
+        // The host has a menu of its own open for a moment while it performs for the guest, which nobody gets to see.
+        string fading = string.Join(",", Closings.Where(one => one.EndsWith("fades")).Select(one => one.Split(' ')[0]).Where(one => one != nameof(UIAltarMenuController)).Distinct().OrderBy(one => one));
+        Mark("closings-" + key, fading);
+        yield return new WaitUntil(() => Partner("closings-" + key));
+        MP.Log.Info($"[trial] {key} fading here: {fading}; there: {ReadPartner("closings-" + key)}");
+        if (ReadPartner("closings-" + key) != fading) throw new System.Exception($"{key}: {fading} fade here, {ReadPartner("closings-" + key)} there");
         Mark("done-" + key, string.Join(",", DataManager.Instance.UnlockedUpgrades.OrderBy(u => (int)u)));
         yield return new WaitUntil(() => Partner("done-" + key));
         if (ReadPartner("done-" + key) != string.Join(",", DataManager.Instance.UnlockedUpgrades.OrderBy(u => (int)u))) throw new System.Exception($"Different upgrades after {key}");
