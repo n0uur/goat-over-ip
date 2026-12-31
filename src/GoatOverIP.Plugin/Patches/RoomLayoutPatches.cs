@@ -123,6 +123,9 @@ namespace GoatOverIP.Plugin.Patches
             if (RoomLayout.Active) __result = RoomLayout.PlaceIslands(__instance);
         }
 
+        [HarmonyPrefix, HarmonyPatch(typeof(IslandPiece), nameof(IslandPiece.HideSprites))]
+        private static bool HideSprites() => !RoomLayout.SpritesHidden;
+
         [HarmonyPostfix, HarmonyPatch(typeof(DungeonObjectInstantiator), "Spawn")]
         private static void PlaceProp(DungeonObjectInstantiator __instance, ref IEnumerator __result)
         {

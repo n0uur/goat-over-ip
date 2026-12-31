@@ -81,7 +81,12 @@ public sealed partial class CoopTrial
         MP.Log.Info($"[trial] doorway: {before.Count} parts before, {after.Count} after, {lines.Count} differ, {lines.Count(Belongs)} at the door\n" + string.Join("\n", lines.Where(Belongs).Take(90)));
         MP.Log.Info($"[trial] visible at the door before: {string.Join(" | ", before.Where(p => Belongs(p.Key) && p.Value.StartsWith("on")).Select(p => p.Key).Take(40))}");
         MP.Log.Info($"[trial] visible at the door after: {string.Join(" | ", after.Where(p => Belongs(p.Key) && p.Value.StartsWith("on")).Select(p => p.Key).Take(40))}");
+        // The stars above the doorway and the marks on the ground in front of every door.
+        string[] unseen = before.Where(p => (p.Key.Contains("Hanging Symbols") || p.Key.Contains("RoomLockGoop")) && p.Value.StartsWith("on disabled")).Select(p => p.Key).ToArray();
+        int stars = before.Count(p => p.Key.Contains("Hanging Symbols") && p.Value.StartsWith("on sprite=TarotHanging"));
+        MP.Log.Info($"[trial] on the first visit: {stars} stars, {unseen.Length} parts of doors unseen");
         Vanilla(false);
+        if (stars == 0 || unseen.Length > 0) throw new Exception($"On the first visit there are {stars} stars, and {unseen.Length} parts of doors cannot be seen: {string.Join(" | ", unseen.Take(5))}");
         Mark("pass");
     }
 }

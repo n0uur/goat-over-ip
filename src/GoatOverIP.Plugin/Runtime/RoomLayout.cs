@@ -72,9 +72,21 @@ namespace GoatOverIP.Plugin.Runtime
         // Native starts all pieces at once and lets them share one generator in loading order.
         internal static IEnumerator PlaceIslands(GenerateRoom room)
         {
+            // Each piece begins by hiding its sprites, and a frame later the doors show theirs again. In turn, most pieces would only
+            // get to it after that, so all of them do it now.
+            foreach (IslandPiece piece in room.Pieces) piece.HideSprites();
             foreach (IslandPiece piece in room.Pieces)
-                yield return room.StartCoroutine(piece.InitIsland(RoomRandom(room), room.DecorationList.SpriteShapeSecondary));
+            {
+                Coroutine placed;
+                SpritesHidden = true;
+                try { placed = room.StartCoroutine(piece.InitIsland(RoomRandom(room), room.DecorationList.SpriteShapeSecondary)); }
+                finally { SpritesHidden = false; }
+                yield return placed;
+            }
         }
+
+        /// <summary>A piece is beginning whose sprites have been hidden already. By now they may be meant to be seen.</summary>
+        internal static bool SpritesHidden { get; private set; }
 
         // Choosing the first piece already looks at the history and starts it over when everything was used. A room the host
         // built before is built from what was used back then, and changes nothing about what is used now.
