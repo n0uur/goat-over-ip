@@ -81,6 +81,7 @@ namespace GoatOverIP.Plugin.Runtime
         private bool _autoSaveLoadTriggered;
         private float _bootTime;
         private float _windowPlacedAt = -1f;
+        private bool _windowPlaced;
         private float _lastClientRetryTime = -10f;
 
         private string _toastText = string.Empty;
@@ -507,10 +508,12 @@ namespace GoatOverIP.Plugin.Runtime
                 });
             }
 
-            // Apply dual-instance side-by-side window placement once window is created.
-            if (_options != null && _options.HasWindowRect && _windowPlacedAt < 0f && Time.unscaledTime - _bootTime > 1.0f)
+            // Apply dual-instance side-by-side window placement once window is created, and again whenever the starting game changes its size.
+            if (_options != null && _options.HasWindowRect && Time.unscaledTime - _bootTime > 1.0f && Time.unscaledTime - _bootTime < 40f &&
+                Time.unscaledTime - _windowPlacedAt > 0.5f && (!_windowPlaced || !_options.HasWindowSize()))
             {
                 _windowPlacedAt = Time.unscaledTime;
+                _windowPlaced = true;
                 _options.ApplyWindowPlacementIfRequested();
             }
 

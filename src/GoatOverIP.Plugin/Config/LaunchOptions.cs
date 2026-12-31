@@ -185,26 +185,47 @@ namespace GoatOverIP.Plugin.Config
             }
         }
 
-        private void PlaceOnMac()
+        private DisplayInfo TargetDisplay()
         {
-            // Sizes are asked for in points and reported in pixels, and positions are pixels. On a Retina display that is twice as many.
-            int scale = Mathf.Max(1, Mathf.RoundToInt(Screen.width / (float)WinW));
-            if (Screen.width != WinW * scale || Screen.height != WinH * scale || Screen.fullScreenMode != FullScreenMode.Windowed)
-            {
-                Screen.SetResolution(WinW, WinH, FullScreenMode.Windowed);
-            }
-            DisplayInfo display = Screen.mainWindowDisplayInfo;
             if (WinDisplay.Length > 0)
             {
                 var displays = new System.Collections.Generic.List<DisplayInfo>();
                 Screen.GetDisplayLayout(displays);
                 foreach (DisplayInfo one in displays)
-                    if (one.name != null && one.name.IndexOf(WinDisplay, StringComparison.OrdinalIgnoreCase) >= 0) display = one;
+                    if (one.name != null && one.name.IndexOf(WinDisplay, StringComparison.OrdinalIgnoreCase) >= 0) return one;
+            }
+            return Screen.mainWindowDisplayInfo;
+        }
+
+        private const int RetinaWidth = 2600;
+        private int _asked;
+
+        // Sizes are asked for in points, but sizes are reported and positions are given in pixels, twice as many on a Retina display.
+        // The window itself learns of that only some time after it has moved there, so the display is asked.
+        private static int ScaleOf(DisplayInfo display) => display.width >= RetinaWidth ? 2 : 1;
+
+        /// <summary>On a Mac the size may change again while the game starts. True once it is what was asked for.</summary>
+        public bool HasWindowSize()
+        {
+            if (Application.platform != RuntimePlatform.OSXPlayer) return true;
+            int scale = ScaleOf(TargetDisplay());
+            return Screen.width == WinW * scale && Screen.height == WinH * scale && Screen.fullScreenMode == FullScreenMode.Windowed;
+        }
+
+        private void PlaceOnMac()
+        {
+            DisplayInfo display = TargetDisplay();
+            int scale = ScaleOf(display);
+            if (!HasWindowSize())
+            {
+                // Whether the size is taken as points or as pixels depends on what the window knows by then. One of the two is right.
+                int ask = _asked++ % 2 == 0 ? 1 : scale;
+                Screen.SetResolution(WinW * ask, WinH * ask, FullScreenMode.Windowed);
             }
             // A window that would hang over the right edge moves left just enough to stay visible.
             int x = Mathf.Clamp(WinX * scale, 0, Mathf.Max(0, display.width - WinW * scale));
             Screen.MoveMainWindowTo(display, new Vector2Int(x, WinY * scale));
-            Plugin.Log?.Info($"Window placed at {x},{WinY * scale} on {display.name}, {display.width}x{display.height}.");
+            Plugin.Log?.Info($"Window placed at {x},{WinY * scale} on {display.name}, {display.width}x{display.height}; it was {Screen.width}x{Screen.height}.");
         }
 
         [DllImport("user32.dll")]
