@@ -8,7 +8,8 @@ namespace GoatOverIP.Plugin.Runtime
     // scene waits for it, but nobody has to see it.
     internal sealed class PartnerElsewhere
     {
-        private static readonly int FirstPlayer = Shader.PropertyToID("_GlobalFirstPlayerPos"), SecondPlayer = Shader.PropertyToID("_GlobalSecondPlayerPos");
+        private static readonly int FirstPlayer = Shader.PropertyToID("_GlobalFirstPlayerPos"), SecondPlayer = Shader.PropertyToID("_GlobalSecondPlayerPos"),
+            PlayerPosition = Shader.PropertyToID("_PlayerPosition");
 
         private readonly MultiplayerRuntime _runtime;
         private readonly List<Renderer> _hidden = new List<Renderer>();
@@ -38,6 +39,8 @@ namespace GoatOverIP.Plugin.Runtime
                 Vector4 here = local.transform.position;
                 Shader.SetGlobalVector(FirstPlayer, here);
                 Shader.SetGlobalVector(SecondPlayer, here);
+                // The middle between both players, which is nowhere near either of them once they part. While building, it is the building.
+                if (!GameManager.overridePlayerPosition) Shader.SetGlobalVector(PlayerPosition, here);
             }
 
             RemotePlayerInfo info = online ? session.GetPrimaryRemote() : null;
