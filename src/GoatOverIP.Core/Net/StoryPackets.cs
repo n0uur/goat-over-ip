@@ -157,7 +157,9 @@ namespace GoatOverIP.Core.Net
         Sound = 9,     // runner -> partner
         Hold = 10,     // client -> host: complete list of followers a ceremony run by the client is using
         Altar = 11,    // whoever stands at the altar -> partner: its menu, for them to look at
-        Sermon = 12    // runner -> partner: the orbs, numbers and bar of a sermon
+        Sermon = 12,   // runner -> partner: the orbs, numbers and bar of a sermon
+        Faith = 13,    // runner -> partner: the bar that shows what a ceremony did for the faith
+        Lectern = 14   // whoever stands at the altar -> partner: whether the book lies on it
     }
 
     public enum CeremonyKind : byte { Sermon = 1, Ritual = 2, Doctrine = 3, CrystalDoctrine = 4 }

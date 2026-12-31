@@ -456,6 +456,7 @@ namespace GoatOverIP.Plugin.Runtime
         private float _baselineLight, _baselineRed;
         private bool _baselineLit;
         private bool _showing, _wasFading;
+        private bool? _bookLies;
         private double _nextShow, _watchedAt;
         private readonly Dictionary<int, KeyValuePair<FollowerManager.SpawnedFollower, int>> _copies =
             new Dictionary<int, KeyValuePair<FollowerManager.SpawnedFollower, int>>();
@@ -555,6 +556,17 @@ namespace GoatOverIP.Plugin.Runtime
                 case CeremonyMessage.Sermon:
                     Sermon.Receive(r);
                     break;
+                case CeremonyMessage.Faith:
+                {
+                    float faith = r.ReadSingle();
+                    // To the same place, whether or not the change itself is here already.
+                    if (Watching) FaithBarFake.Play(faith - CultFaithManager.CurrentFaith);
+                    break;
+                }
+                case CeremonyMessage.Lectern:
+                    _bookLies = r.ReadBool();
+                    ShowBook();
+                    break;
             }
         }
 
@@ -577,6 +589,7 @@ namespace GoatOverIP.Plugin.Runtime
             else if (_waitingFor != 0 && Runtime.CutsceneSync.IsMirroring) _waitingSince = Now;
             else if (_waitingFor != 0 && Now - _waitingSince > ReplyTimeout) _waitingFor = 0;
             Show();
+            TickBook();
             if (_baseline != null || _doubles.Count > 0)
             {
                 if (Watching) _watchedAt = Now;
@@ -1015,6 +1028,41 @@ namespace GoatOverIP.Plugin.Runtime
                 !path.StartsWith("event:/Stings", StringComparison.Ordinal) && !path.StartsWith("event:/hearts_of", StringComparison.Ordinal) &&
                 path != "event:/building/building_bell_ring") return;
             Send(CeremonyMessage.Sound, w => w.WriteString(path));
+        }
+
+        internal void OnFaithBar(float amount)
+        {
+            if (Running) Send(CeremonyMessage.Faith, w => w.WriteSingle(CultFaithManager.CurrentFaith + amount));
+        }
+
+        // The game takes the book off the altar for whoever steps up to it, and puts it back at moments of its own.
+        private void TickBook()
+        {
+            Interaction_TempleAltar altar = Interaction_TempleAltar.Instance;
+            if (!InChurch || !PartnerInChurch || altar == null || altar.spriteRenderer == null)
+            {
+                _bookLies = null;
+                return;
+            }
+            if (Watching && _bookLies != null)
+            {
+                ShowBook();
+                return;
+            }
+            bool lies = altar.spriteRenderer.sprite != altar.AltarNoBook;
+            if (_bookLies == lies) return;
+            // Coming together, the host's altar is the one that counts.
+            bool tell = _bookLies != null || _session.IsHost;
+            _bookLies = lies;
+            if (tell) Send(CeremonyMessage.Lectern, w => w.WriteBool(lies));
+        }
+
+        private void ShowBook()
+        {
+            Interaction_TempleAltar altar = Interaction_TempleAltar.Instance;
+            if (_bookLies == null || !InChurch || altar == null || altar.spriteRenderer == null) return;
+            Sprite wanted = _bookLies.Value ? altar.AltarShowBook : altar.AltarNoBook;
+            if (altar.spriteRenderer.sprite != wanted) altar.spriteRenderer.sprite = wanted;
         }
 
         private void Show()

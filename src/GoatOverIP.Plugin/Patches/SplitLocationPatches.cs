@@ -160,6 +160,10 @@ namespace GoatOverIP.Plugin.Patches
             Ceremonies?.OnCopySpawned(__result, followerInfo, location);
 
         [HarmonyPostfix]
+        [HarmonyPatch(typeof(FaithBarFake), nameof(FaithBarFake.Play))]
+        private static void FaithBar_Postfix(float faithAmount) => Ceremonies?.OnFaithBar(faithAmount);
+
+        [HarmonyPostfix]
         [HarmonyPatch(typeof(AudioManager), nameof(AudioManager.PlayOneShot), typeof(string))]
         private static void PlayOneShot_Postfix(string soundPath) => Ceremonies?.OnSound(soundPath);
 
