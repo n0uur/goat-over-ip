@@ -468,6 +468,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         {
             yield return CheckMarker();
             if (Only("cult")) yield return AnnounceRecruit();
+            if (Only("cult")) yield return AnnounceItems();
             Mark("pass");
             yield break;
         }

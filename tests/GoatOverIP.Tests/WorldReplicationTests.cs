@@ -12,7 +12,7 @@ namespace GoatOverIP.Tests
         public void ResyncPreservesReservationsAndSeparatesLootOfSameType()
         {
             var writer = InventorySnapshot.Begin(true, 2, 3, 4, 5);
-            new InventoryRow(12, 9, 2, false).Write(writer);
+            new InventoryRow(12, 9, 2, false, change: -3).Write(writer);
             new InventoryRow(12, 4, 0, true).Write(writer);
             var reader = new NetReader(writer.ToArray());
             reader.ReadPacketType();
@@ -24,6 +24,7 @@ namespace GoatOverIP.Tests
             }, row => items[(row.Type, row.Dungeon)] = row);
             Assert.Equal(7, items[(12, false)].Quantity - items[(12, false)].Reserved);
             Assert.Equal(4, items[(12, true)].Quantity);
+            Assert.Equal((-3, 0), (items[(12, false)].Change, items[(12, true)].Change));
         }
 
         [Fact]

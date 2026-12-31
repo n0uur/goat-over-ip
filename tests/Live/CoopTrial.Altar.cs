@@ -118,6 +118,37 @@ public sealed partial class CoopTrial
     }
 
     // Each finds somebody once, and both are told once.
+    // Whoever gains or spends something, both see one popup about it, and it says the same.
+    private static readonly System.Collections.Generic.List<string> _itemNotes = new System.Collections.Generic.List<string>();
+    private static void NoteItem(InventoryItem.ITEM_TYPE __0, int __1) => _itemNotes.Add($"{__0}{__1:+0;-0}");
+
+    private IEnumerator AnnounceItems()
+    {
+        new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(NotificationCentre), nameof(NotificationCentre.PlayItemNotification)),
+            postfix: new HarmonyMethod(typeof(CoopTrial), nameof(NoteItem)));
+        foreach (bool host in new[] { true, false })
+        {
+            string turn = host ? "host" : "guest";
+            _itemNotes.Clear();
+            Mark("itemsReady-" + turn);
+            yield return new WaitUntil(() => Partner("itemsReady-" + turn));
+            if (host == _host)
+            {
+                Inventory.AddItem(InventoryItem.ITEM_TYPE.LOG, 5);
+                yield return new WaitForSecondsRealtime(1f);
+                Inventory.ChangeItemQuantity(InventoryItem.ITEM_TYPE.LOG, -2);
+            }
+            yield return new WaitForSecondsRealtime(3f);
+            // Somebody may be picking berries meanwhile.
+            string notes = string.Join(",", _itemNotes.Where(note => note.StartsWith("LOG")));
+            MP.Log.Info($"[trial] the {turn}'s items were announced as: {string.Join(",", _itemNotes)}; {Inventory.GetItemQuantity(InventoryItem.ITEM_TYPE.LOG)} logs");
+            if (notes != "LOG+5,LOG-2") throw new System.Exception($"The {turn}'s items were announced as '{notes}'");
+            Mark("itemsTold-" + turn, Inventory.GetItemQuantity(InventoryItem.ITEM_TYPE.LOG).ToString());
+            yield return new WaitUntil(() => Partner("itemsTold-" + turn));
+            if (ReadPartner("itemsTold-" + turn) != Inventory.GetItemQuantity(InventoryItem.ITEM_TYPE.LOG).ToString()) throw new System.Exception("Different numbers of logs");
+        }
+    }
+
     private IEnumerator AnnounceRecruit()
     {
         if (DataManager.Instance.CultName != "The Trial") throw new System.Exception($"The cult is called '{DataManager.Instance.CultName}' here");

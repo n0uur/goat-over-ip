@@ -124,13 +124,13 @@ namespace GoatOverIP.Plugin.Runtime
         private static NetWriter BeginInventory(bool full, int count) => InventorySnapshot.Begin(full, count,
             Inventory.Souls, DataManager.Instance.CompletedDoctrineStones, UpgradeSystem.DisciplePoints);
 
-        private static void WriteItem(NetWriter w, InventoryItem item, int type, bool dungeon) =>
-            new InventoryRow(type, item?.quantity ?? 0, item?.QuantityReserved ?? 0, dungeon).Write(w);
+        private static void WriteItem(NetWriter w, InventoryItem item, int type, bool dungeon, int change = 0) =>
+            new InventoryRow(type, item?.quantity ?? 0, item?.QuantityReserved ?? 0, dungeon, change).Write(w);
 
-        private void SendQuantity(int type)
+        private void SendQuantity(int type, int change = 0)
         {
             var w = BeginInventory(false, 2);
-            WriteItem(w, Inventory.GetItemByType(type), type, false);
+            WriteItem(w, Inventory.GetItemByType(type), type, false, change);
             WriteItem(w, Inventory.GetDungeonItemByType(type), type, true);
             _sendToHostOrBroadcast(w.ToArray(), DeliveryMode.ReliableOrdered);
         }
@@ -145,10 +145,12 @@ namespace GoatOverIP.Plugin.Runtime
 
             if (_session.IsHost)
             {
-                SendQuantity(itemType);
+                SendQuantity(itemType, delta);
             }
             else if (_session.IsClient)
             {
+                // Whether something belongs in the bag of a crusade depends on where it was picked up, which only this machine knows.
+                forceNormal |= MMBiomeGeneration.BiomeGenerator.Instance == null;
                 byte[] req = PacketBuilder.BuildInventoryDeltaRequest(_session.LocalPlayerId, itemType, delta, forceNormal, reserved);
                 _sendToHostOrBroadcast(req, DeliveryMode.ReliableOrdered);
             }
@@ -178,7 +180,8 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 if (delta > 0)
                 {
-                    Inventory.AddItem(itemType, delta, forceNormal);
+                    Inventory.AddItem(itemType, delta, true);
+                    if (!forceNormal) AddToBag(itemType, delta);
                 }
                 else if (delta < 0 || reserved != 0)
                 {
@@ -191,6 +194,31 @@ namespace GoatOverIP.Plugin.Runtime
             }
 
             SendQuantity(itemType);
+        }
+
+        // Inventory.AddItemDungeon, which would also explain the bag to a player who is not on a crusade.
+        private static void AddToBag(int type, int quantity)
+        {
+            InventoryItem item = Inventory.GetDungeonItemByType(type);
+            if (item == null)
+            {
+                item = new InventoryItem();
+                item.Init(type, 0);
+                Inventory.itemsDungeon.Add(item);
+            }
+            item.quantity += quantity;
+            BagChanged()?.Invoke((InventoryItem.ITEM_TYPE)type);
+        }
+
+        // The popup native shows for this player's own items. In a shared scene this machine's copy of it shows its own.
+        private static void Announce(int type, int change)
+        {
+            NotificationCentre centre = NotificationCentre.Instance;
+            // Inventory.ChangeItemQuantity keeps these three elsewhere and says nothing when they are spent.
+            if (change < 0 && (InventoryItem.ITEM_TYPE)type is InventoryItem.ITEM_TYPE.SOUL or InventoryItem.ITEM_TYPE.DOCTRINE_STONE or (InventoryItem.ITEM_TYPE)85) return;
+            if (change == 0 || centre == null || !centre.isActiveAndEnabled || Plugin.Runtime.CutsceneSync.SuppressClientWorldEffects ||
+                !centre.CheckToShowHUD((InventoryItem.ITEM_TYPE)type)) return;
+            centre.PlayItemNotification((InventoryItem.ITEM_TYPE)type, change);
         }
 
         public void ClientApplyInventorySync(NetReader r)
@@ -228,6 +256,7 @@ namespace GoatOverIP.Plugin.Runtime
             if (row.Quantity <= 0)
             {
                 if (item != null) list.Remove(item);
+                Announce(row.Type, row.Change);
                 return;
             }
             if (item == null)
@@ -238,6 +267,7 @@ namespace GoatOverIP.Plugin.Runtime
             }
             else item.quantity = row.Quantity;
             item.QuantityReserved = row.Reserved;
+            Announce(row.Type, row.Change);
         }
 
         // ---------------- FOLLOWERS ----------------
