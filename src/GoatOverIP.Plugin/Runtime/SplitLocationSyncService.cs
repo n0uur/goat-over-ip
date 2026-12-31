@@ -563,7 +563,8 @@ namespace GoatOverIP.Plugin.Runtime
             if (!Connected) return;
             TrackAltar();
             // While the host performs for the client, the client chooses in a menu of their own and the host's follows it.
-            Altar.Tick(InChurch && PartnerInChurch, operating: _step == Step.Idle, ceremony: Running || _answering != null);
+            Altar.Tick(InChurch && PartnerInChurch, operating: _step == Step.Idle, ceremony: Running || _answering != null,
+                performing: Runtime.CutsceneSync.PartnerHere && Runtime.CutsceneSync.IsPlaying && !Runtime.CutsceneSync.IsMirroring, watching: Runtime.CutsceneSync.IsMirroring);
             Sermon.Tick();
             // As soon as it is bought, so that both see the unlock at the same time.
             if (_tree != null && _tree._didUpgraded)

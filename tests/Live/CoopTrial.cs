@@ -796,6 +796,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         Local.transform.position = mine.transform.position + new Vector3(0f, -0.5f);
         CameraFollowTarget.Instance.SnapTo(Local.transform.position);
         yield return new WaitUntil(() => Local.interactor.CurrentInteraction == mine);
+        MP.Log.Info($"[trial] asks for newcomer {id}: focus {MP.Runtime.InteractionSync.LocalFocus.Component}, partner {MP.Runtime.InteractionSync.RemoteFocus.Component}, state {Local.state.CURRENT_STATE}, walking {PlayerFarming.AnyPlayerGotoAndStopping()}, black bars {LetterBox.IsPlaying}, scene {MP.Runtime.NativeSequencePlaying}");
         AccessTools.Method(typeof(Interactor), "Interact").Invoke(Local.interactor, new object[] { mine });
         float started = Time.realtimeSinceStartup;
         UIFollowerIndoctrinationMenuController menu = null;

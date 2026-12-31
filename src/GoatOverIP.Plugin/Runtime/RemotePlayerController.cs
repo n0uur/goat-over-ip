@@ -98,6 +98,23 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 DriveRemoteAvatar(deltaTime);
             }
+            DressLamb();
+        }
+
+        private PlayerFarming _dressed;
+        private int _worn;
+
+        // The menu that changes the fleece also dresses the Lamb, but only on the machine it is open on.
+        private void DressLamb()
+        {
+            if (_session.IsHost || RemotePlayer == null || !RemotePlayer.isLamb || RemotePlayer.simpleSpineAnimator == null) return;
+            int look = DataManager.Instance.PlayerVisualFleece;
+            bool same = _dressed == RemotePlayer && _worn == look, first = _dressed != RemotePlayer;
+            _dressed = RemotePlayer;
+            _worn = look;
+            // A new body comes dressed.
+            if (same || first) return;
+            RemotePlayer.SetSkin();
         }
 
         internal void SpawnGoat()

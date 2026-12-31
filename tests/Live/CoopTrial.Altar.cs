@@ -41,6 +41,7 @@ public sealed partial class CoopTrial
             if (!DoctrineUpgradeSystem.UnlockedUpgrades.Contains(DoctrineUpgradeSystem.DoctrineType.Special_Bonfire))
                 DoctrineUpgradeSystem.UnlockedUpgrades.Add(DoctrineUpgradeSystem.DoctrineType.Special_Bonfire);
             cult.TryRevealTutorialTopic(TutorialTopic.PlayerLevelUp);
+            foreach (int fleece in new[] { 0, 1, 2, 3 }) if (!cult.UnlockedFleeces.Contains(fleece)) cult.UnlockedFleeces.Add(fleece);
         }
     }
 
@@ -117,7 +118,6 @@ public sealed partial class CoopTrial
         if (ReadPartner("after-" + turn) != cult) throw new System.Exception($"Looking changed the cult: {cult} here, {ReadPartner("after-" + turn)} there");
     }
 
-    // Each finds somebody once, and both are told once.
     // Whoever gains or spends something, both see one popup about it, and it says the same.
     private static readonly System.Collections.Generic.List<string> _itemNotes = new System.Collections.Generic.List<string>();
     private static void NoteItem(InventoryItem.ITEM_TYPE __0, int __1) => _itemNotes.Add($"{__0}{__1:+0;-0}");
@@ -149,6 +149,7 @@ public sealed partial class CoopTrial
         }
     }
 
+    // Each finds somebody once, and both are told once.
     private IEnumerator AnnounceRecruit()
     {
         if (DataManager.Instance.CultName != "The Trial") throw new System.Exception($"The cult is called '{DataManager.Instance.CultName}' here");

@@ -11,6 +11,7 @@ using Lamb.UI.Rituals;
 using Lamb.UI.SermonWheelOverlay;
 using MMTools;
 using src.Extensions;
+using src.UI.InfoCards;
 using src.UINavigator;
 using UnityEngine;
 using UnityEngine.UI;
@@ -60,8 +61,10 @@ namespace GoatOverIP.Plugin.Runtime
             public int Count, Focus;
             // The open page of the book.
             public int Tab;
+            // How far a long page is scrolled, in thousandths. -1: it does not scroll.
+            public int Scroll;
 
-            public bool Equals(View other) => Page == other.Page && Id == other.Id && Detail == other.Detail && Confirm == other.Confirm && Subject == other.Subject && Held == other.Held && Shown == other.Shown && Count == other.Count && Focus == other.Focus && Tab == other.Tab;
+            public bool Equals(View other) => Page == other.Page && Id == other.Id && Detail == other.Detail && Confirm == other.Confirm && Subject == other.Subject && Held == other.Held && Shown == other.Shown && Count == other.Count && Focus == other.Focus && Tab == other.Tab && Scroll == other.Scroll;
         }
 
         private readonly FileLogger _log;
@@ -76,6 +79,7 @@ namespace GoatOverIP.Plugin.Runtime
         private Page _copyPage;
         private int _copyId, _bought, _doneId;
         private UIMenuBase _shared;
+        private bool _opening;
         private PlayerFarming _inputBefore;
         private int _focused;
 
@@ -91,11 +95,73 @@ namespace GoatOverIP.Plugin.Runtime
         /// <summary>
         /// together: both are in the temple. operating: a menu here is really this player's. ceremony: and so is what a ceremony asks.
         /// </summary>
-        internal void Tick(bool together, bool operating, bool ceremony)
+        /// <summary>performing, watching: a scene somewhere else, of which one machine shows the other's. A new fleece can be a gift in one.</summary>
+        internal void Tick(bool together, bool operating, bool ceremony, bool performing, bool watching)
         {
-            TickOwn(together && operating, ceremony);
+            Cancel(false);
+            TickOwn(together && operating, ceremony, !together && performing);
             // While the host performs for the client, the host's own menu is the one to look at.
-            TickCopy(together && operating);
+            TickCopy(together ? operating : watching);
+        }
+
+        // ---------------- WHAT IS NEW ----------------
+
+        // The menu of the crown opens in another way when it has new fleeces to show, or the crystal: grey at first, and then one by one.
+        private const int Plain = 0, NewCrystal = 1, NewFleeces = 2, Shine = 1;
+        private static readonly FieldInfo ShowsCrystal = AccessTools.Field(typeof(UIPlayerUpgradesMenuController), "_showingCrystal");
+        private static readonly FieldInfo ShowsFleeces = AccessTools.Field(typeof(UIPlayerUpgradesMenuController), "_showingFleeces");
+        private static readonly FieldInfo NewOnes = AccessTools.Field(typeof(UIPlayerUpgradesMenuController), "_showFleeces");
+        private static readonly FieldInfo AsksToGoOn = AccessTools.Field(typeof(UIPlayerUpgradesMenuController), "_sequenceRequiresConfirmation");
+        private int _revealing;
+        private UIMenuBase _shining;
+
+        /// <summary>The bar of sins in the temple menu fills up and its next icon lights up, once after an upgrade.</summary>
+        internal void OnShine(UICultUpgradeProgress bar)
+        {
+            UIMenuBase menu = bar.GetComponentInParent<UICultUpgradesMenuController>();
+            if (menu != null && menu != _copy && !_opening) _shining = menu;
+        }
+
+        private void LookAtNews(UIMenuBase menu, ref View view)
+        {
+            if (menu is UICultUpgradesMenuController)
+            {
+                if (menu == _shining) view.Detail = Shine;
+                return;
+            }
+            if (!(menu is UIPlayerUpgradesMenuController)) return;
+            if ((bool)ShowsCrystal.GetValue(menu)) view.Detail = NewCrystal;
+            else if ((bool)ShowsFleeces.GetValue(menu) && NewOnes.GetValue(menu) is PlayerFleeceManager.FleeceType[] fleeces)
+            {
+                view.Detail = NewFleeces;
+                view.Options = new List<KeyValuePair<int, int>>();
+                foreach (PlayerFleeceManager.FleeceType fleece in fleeces)
+                    view.Options.Add(new KeyValuePair<int, int>((int)fleece, (bool)AsksToGoOn.GetValue(menu) ? 1 : 0));
+            }
+            if (view.Detail != Plain) _revealing = view.Id;
+        }
+
+        private static bool Knows(int fleece)
+        {
+            DataManager cult = DataManager.Instance;
+            switch ((PlayerFleeceManager.FleeceType)fleece)
+            {
+                case PlayerFleeceManager.FleeceType.Goat: return cult.GoatFleeceOnboarded;
+                case PlayerFleeceManager.FleeceType.Fleece676: return cult.CowboyFleeceOnboarded;
+                case PlayerFleeceManager.FleeceType.CurseInsteadOfWeapon:
+                case PlayerFleeceManager.FleeceType.OneHitKills:
+                case PlayerFleeceManager.FleeceType.HollowHeal:
+                case PlayerFleeceManager.FleeceType.NoRolling: return cult.PostGameFleecesOnboarded;
+                default: return true;
+            }
+        }
+
+        private void ShowCrown(UIPlayerUpgradesMenuController crown)
+        {
+            if (_view.Detail == NewCrystal) crown.ShowCrystalUnlock();
+            else if (_view.Detail == NewFleeces && _view.Options.Count > 0)
+                crown.ShowNewFleecesUnlocked(_view.Options.ConvertAll(option => (PlayerFleeceManager.FleeceType)option.Key).ToArray(), _view.Options[0].Value != 0);
+            else crown.Show();
         }
 
         internal void End()
@@ -131,15 +197,18 @@ namespace GoatOverIP.Plugin.Runtime
 
         // ---------------- AT THE ALTAR ----------------
 
-        private void TickOwn(bool operating, bool ceremony)
+        private void TickOwn(bool operating, bool ceremony, bool elsewhere)
         {
-            var now = new View { Focus = -1, Tab = -1 };
-            if (operating)
+            var now = new View { Focus = -1, Tab = -1, Scroll = -1 };
+            if (operating || elsewhere)
                 foreach (UIMenuBase menu in UIMenuBase.ActiveMenus)
                 {
                     if (menu == null || menu == _copy || !menu.gameObject.activeInHierarchy || menu.IsHiding) continue;
                     Page page = PageOf(menu);
-                    if (page != Page.None && (ceremony || !InCeremony(page))) now = Look(menu);
+                    if (page == Page.None || InCeremony(page) && !ceremony) continue;
+                    View seen = Look(menu);
+                    LookAtNews(menu, ref seen);
+                    if (!elsewhere || seen.Page == Page.Crown && seen.Id == _revealing) now = seen;
                 }
             LookAtConfirm(ref now);
             if (now.Equals(_sent) && (now.Page == Page.None || Now < _nextSend)) return;
@@ -157,6 +226,7 @@ namespace GoatOverIP.Plugin.Runtime
                 w.WriteInt32(now.Count);
                 w.WriteInt32(now.Focus);
                 w.WriteInt32(now.Tab);
+                w.WriteInt32(now.Scroll);
                 CeremonyMenuRequest.WriteOptions(w, now.Options);
             });
         }
@@ -164,7 +234,7 @@ namespace GoatOverIP.Plugin.Runtime
         private static View Look(UIMenuBase menu)
         {
             var current = MonoSingleton<UINavigatorNew>.Instance.CurrentSelectable as Component;
-            var view = new View { Page = PageOf(menu), Id = menu.GetInstanceID(), Focus = -1, Tab = -1 };
+            var view = new View { Page = PageOf(menu), Id = menu.GetInstanceID(), Focus = -1, Tab = -1, Scroll = ScrollOf(menu) };
             switch (menu)
             {
                 case UIFollowerSelectMenuController followers:
@@ -222,7 +292,7 @@ namespace GoatOverIP.Plugin.Runtime
             _view = new View
             {
                 Page = (Page)r.ReadByte(), Id = r.ReadInt32(), Detail = r.ReadInt32(), Confirm = r.ReadInt32(), Subject = r.ReadInt32(), Held = r.ReadInt32(), Shown = r.ReadInt32(), Count = r.ReadInt32(), Focus = r.ReadInt32(),
-                Tab = r.ReadInt32(), Options = CeremonyMenuRequest.ReadOptions(r)
+                Tab = r.ReadInt32(), Scroll = r.ReadInt32(), Options = CeremonyMenuRequest.ReadOptions(r)
             };
             _viewAt = Now;
         }
@@ -234,7 +304,7 @@ namespace GoatOverIP.Plugin.Runtime
             bool wanted = together && _view.Page != Page.None && _view.Id != _doneId && Now - _viewAt < Silence && !MMTransition.IsPlaying;
             if (_copy == null)
             {
-                if (wanted && !AnyMenu && IsSettled(_view.Page)) Open(_view.Page);
+                if (wanted && !AnyMenu && IsSettled()) Open(_view.Page);
                 return;
             }
             if (!wanted || _view.Page != _copyPage || _view.Id != _copyId)
@@ -271,11 +341,35 @@ namespace GoatOverIP.Plugin.Runtime
                     bool shown = (_view.Shown & (1 << i)) != 0;
                     if (entries[i].gameObject.activeSelf != shown) entries[i].gameObject.SetActive(shown);
                 }
+            FollowScroll(_copy);
             // Something the partner bought or unlocked is still on its way.
             if (entries.Length != _view.Count || _view.Focus < 0 || _view.Focus >= entries.Length || _view.Focus == _focused) return;
             if (!(entries[_view.Focus] is IMMSelectable target) || !entries[_view.Focus].gameObject.activeInHierarchy) return;
             _focused = _view.Focus;
             navigator.NavigateToNew(target);
+        }
+
+        private static MMScrollRect PageScroll(UIMenuBase menu)
+        {
+            foreach (MMScrollRect page in menu.GetComponentsInChildren<MMScrollRect>())
+                if (page.vertical && page.content != null && page.viewport != null && page.content.rect.height > page.viewport.rect.height + 1f) return page;
+            return null;
+        }
+
+        private static int ScrollOf(UIMenuBase menu)
+        {
+            MMScrollRect page = PageScroll(menu);
+            return page == null ? -1 : Mathf.RoundToInt(Mathf.Clamp01(page.verticalNormalizedPosition) * 1000f);
+        }
+
+        // The selection scrolls the page by itself, but the partner may also turn the wheel.
+        private void FollowScroll(UIMenuBase menu)
+        {
+            if (_view.Scroll < 0) return;
+            MMScrollRect page = PageScroll(menu);
+            if (page == null) return;
+            page.StopMovement();
+            page.verticalNormalizedPosition = Mathf.Lerp(page.verticalNormalizedPosition, _view.Scroll / 1000f, 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime));
         }
 
         // Puts a menu of a ceremony where the partner's is.
@@ -347,14 +441,14 @@ namespace GoatOverIP.Plugin.Runtime
         // Watching.
         private UIUpgradeUnlockOverlayControllerBase _window;
         private int _windowOf;
-        private bool _focusing;
+        private bool _focusing, _customising;
 
         /// <summary>For the trial.</summary>
         internal float ShownHold { get; private set; }
 
         private static RectTransform CardOf(UIMenuBase menu, int kind, out GameObject outline)
         {
-            string controller = menu is UICultUpgradesMenuController ? "_cultUpgradeInfoCardController" : kind == 2 ? "_fleeceInfoCardController" : "_crownAbilityInfoCardController";
+            string controller = menu is UICultUpgradesMenuController ? "_cultUpgradeInfoCardController" : kind >= 2 ? "_fleeceInfoCardController" : "_crownAbilityInfoCardController";
             Traverse card = Traverse.Create(menu).Field(controller).Property("CurrentCard");
             outline = null;
             if (!(card.GetValue() is Component found) || found == null) return null;
@@ -368,6 +462,40 @@ namespace GoatOverIP.Plugin.Runtime
             _ownOverlay = window;
             _ownNode = node;
             _ownHeld = 0;
+        }
+
+        // Choosing another look for a fleece is a card in the middle as well, but with arrows instead of a button to hold.
+        private const int Looks = 3;
+
+        internal void OnCustomise(UIMenuBase menu)
+        {
+            if (menu == _copy) return;
+            _ownCard = menu;
+            _ownCardKind = Looks;
+            _ownHeld = 0;
+        }
+
+        /// <summary>The partner has put the card back. True for the one frame in which the menu asks about it.</summary>
+        internal static bool PartnerCancels { get; private set; }
+
+        private static void Cancel(bool now)
+        {
+            if (PartnerCancels == now) return;
+            PartnerCancels = now;
+            // Only the card is meant, not the menu around it.
+            if (MonoSingleton<UINavigatorNew>.Instance != null) MonoSingleton<UINavigatorNew>.Instance.LockInput = now;
+        }
+
+        // One look at a time, in the order of the partner's arrows. They have been stored already, and nothing goes back from here.
+        private void FollowLook(UIMenuBase menu)
+        {
+            if (!(Traverse.Create(menu).Field("_fleeceInfoCardController").Property("CurrentCard").GetValue() is FleeceInfoCard card) || card == null ||
+                card.fleeceIndex == _view.Subject || card.CanvasGroup.alpha == 0f) return;
+            using (Plugin.Runtime.CultState.Quiet())
+            {
+                if (card.fleeceIndex < _view.Subject) card.NextFleece();
+                else card.PrevFleece();
+            }
         }
 
         internal void OnFocusCard(UIMenuBase menu, RectTransform card)
@@ -391,6 +519,8 @@ namespace GoatOverIP.Plugin.Runtime
             {
                 now.Confirm = _ownCardKind;
                 now.Held = _ownHeld;
+                if (_ownCardKind == Looks && Traverse.Create(_ownCard).Field("_fleeceInfoCardController").Property("CurrentCard").GetValue() is FleeceInfoCard card && card != null)
+                    now.Subject = card.fleeceIndex;
             }
         }
 
@@ -471,6 +601,16 @@ namespace GoatOverIP.Plugin.Runtime
             if (!(menu is UIPlayerUpgradesMenuController) && !(menu is UICultUpgradesMenuController)) return false;
             if (_focusing)
             {
+                if (_customising)
+                {
+                    if (_view.Confirm == Looks) FollowLook(menu);
+                    else
+                    {
+                        _customising = false;
+                        Cancel(true);
+                    }
+                    return true;
+                }
                 if (_view.Confirm != 0 || menu.CanvasGroup == null || !menu.CanvasGroup.interactable) return true;
                 _focusing = false;
                 _focused = -1;
@@ -480,6 +620,12 @@ namespace GoatOverIP.Plugin.Runtime
             RectTransform card = CardOf(menu, _view.Confirm, out GameObject outline);
             if (card == null) return false;
             _focusing = true;
+            _customising = _view.Confirm == Looks;
+            if (_customising)
+            {
+                menu.StartCoroutine((IEnumerator)AccessTools.Method(menu.GetType(), "FocusCardFleece").Invoke(menu, new object[] { card, outline, null }));
+                return true;
+            }
             // Without what follows a purchase: that has happened on the other machine.
             menu.StartCoroutine((IEnumerator)AccessTools.Method(menu.GetType(), "FocusCard").Invoke(menu, new object[] { card, outline, null }));
             return true;
@@ -552,7 +698,9 @@ namespace GoatOverIP.Plugin.Runtime
         }
 
         // Opening this one turns three doctrine fragments into a stone. The partner's has done that, and the result has to get here first.
-        private static bool IsSettled(Page page) => page != Page.Crown || DataManager.Instance.DoctrineCurrentCount < 3;
+        // The same goes for fleeces nobody had heard of.
+        private bool IsSettled() => _view.Page != Page.Crown ||
+            DataManager.Instance.DoctrineCurrentCount < 3 && (_view.Detail != NewFleeces || _view.Options.TrueForAll(option => Knows(option.Key)));
 
         private static UIMenuBase Create(Page page)
         {
@@ -577,7 +725,11 @@ namespace GoatOverIP.Plugin.Runtime
             UINavigatorNew navigator = MonoSingleton<UINavigatorNew>.Instance;
             PlayerFarming before = InputOwner(navigator), partner = Plugin.Runtime.RemotePlayers.RemotePlayer;
             if (partner == null) return;
-            _copy = Create(page);
+            // The bar asks for this while it is being created, and takes it back.
+            if (page == Page.CultUpgrades && _view.Detail == Shine) UICultUpgradeProgress.showCultUpgradeProgressSequence = true;
+            _opening = true;
+            try { _copy = Create(page); }
+            finally { _opening = false; }
             if (_copy == null) return;
             _copyPage = page;
             _copyId = _view.Id;
@@ -597,6 +749,9 @@ namespace GoatOverIP.Plugin.Runtime
                 case UISermonWheelController wheel:
                     wheel.Show((InventoryItem.ITEM_TYPE)_view.Detail);
                     break;
+                case UIPlayerUpgradesMenuController crown:
+                    ShowCrown(crown);
+                    break;
                 default:
                     _copy.Show();
                     break;
@@ -610,7 +765,8 @@ namespace GoatOverIP.Plugin.Runtime
             UIMenuBase copy = _copy;
             if (ReferenceEquals(copy, null)) return;
             CloseWindow(immediate: true);
-            _focusing = false;
+            _focusing = _customising = false;
+            Cancel(false);
             _copy = null;
             _copyPage = Page.None;
             // It mutes voices once it is open, and sets them back to what it remembers even if it never got that far.

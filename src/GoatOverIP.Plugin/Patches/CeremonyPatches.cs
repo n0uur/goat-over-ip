@@ -45,6 +45,12 @@ namespace GoatOverIP.Plugin.Patches
             typeof(float), typeof(bool), typeof(bool), typeof(bool), typeof(string), typeof(string), typeof(bool))]
         private static void Orb(GameObject __0, Vector3 __1, Color __2, float __4, float __5) => Show?.OnOrb(__0, __1, __2, __4, __5);
 
+        [HarmonyPrefix, HarmonyPatch(typeof(UICultUpgradeProgress), nameof(UICultUpgradeProgress.UpgradeSequence))]
+        private static void Shine(UICultUpgradeProgress __instance)
+        {
+            if (UICultUpgradeProgress.showCultUpgradeProgressSequence) Altar?.OnShine(__instance);
+        }
+
         // ---------------- HOLD TO CONFIRM ----------------
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIHoldInteraction), nameof(UIHoldInteraction.DoHoldInteraction))]
@@ -60,6 +66,12 @@ namespace GoatOverIP.Plugin.Patches
         // Particles and the rising sound go by the button itself.
         [HarmonyPostfix, HarmonyPatch(typeof(RewiredUIInputSource), nameof(RewiredUIInputSource.GetAcceptButtonHeld))]
         private static void Held(ref bool __result) => __result |= AltarWatch.PartnerHolds;
+
+        [HarmonyPostfix, HarmonyPatch(typeof(RewiredUIInputSource), nameof(RewiredUIInputSource.GetCancelButtonDown))]
+        private static void Cancelled(ref bool __result) => __result |= AltarWatch.PartnerCancels;
+
+        [HarmonyPostfix, HarmonyPatch(typeof(UIPlayerUpgradesMenuController), "FocusCardFleece")]
+        private static void Customise(UIPlayerUpgradesMenuController __instance) => Altar?.OnCustomise(__instance);
 
         // The partner's controller is on another machine.
         [HarmonyPrefix, HarmonyPatch(typeof(MMVibrate), nameof(MMVibrate.RumbleContinuous), typeof(float), typeof(float), typeof(PlayerFarming))]

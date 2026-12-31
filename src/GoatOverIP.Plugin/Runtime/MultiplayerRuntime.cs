@@ -675,6 +675,7 @@ namespace GoatOverIP.Plugin.Runtime
                     Time.timeScale = 0f;
                 }
             }
+            if (Session != null && Session.IsActive && Session.Phase == ConnectionPhase.InGame) UnlockViews.Tick();
             SharedSlowMotion.LateTick(this);
             Patches.CameraPatches.LateTick(this);
             HomeComing.WatchPartner();

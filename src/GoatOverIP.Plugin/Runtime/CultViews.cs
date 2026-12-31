@@ -39,6 +39,7 @@ namespace GoatOverIP.Plugin.Runtime
                 _abilityPoints = cult.AbilityPoints;
                 guard(() => UpgradeSystem.OnAbilityPointDelta?.Invoke());
             }
+            if (fields.Contains("TempleLevel") || fields.Contains("TempleBorder")) guard(UnlockViews.DecorateTemple);
             if (fields.Contains("ShowCultFaith") && cult.ShowCultFaith && CultFaithManager.Instance != null) guard(CultFaithManager.Instance.Reveal);
             if (fields.Contains("ShowCultHunger") && cult.ShowCultHunger && HungerBar.Instance != null) guard(HungerBar.Instance.Reveal);
             if (fields.Contains("ShowCultIllness") && cult.ShowCultIllness && IllnessBar.Instance != null) guard(IllnessBar.Instance.Reveal);

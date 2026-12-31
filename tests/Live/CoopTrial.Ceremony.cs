@@ -64,13 +64,286 @@ public sealed partial class CoopTrial
         StartCoroutine(WatchShow());
         new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(RewiredUIInputSource), nameof(RewiredUIInputSource.GetAcceptButtonHeld)),
             postfix: new HarmonyMethod(typeof(CoopTrial), nameof(PressAccept)));
-        foreach (bool host in new[] { true, false })
+        new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(RewiredUIInputSource), nameof(RewiredUIInputSource.GetCancelButtonDown)),
+            postfix: new HarmonyMethod(typeof(CoopTrial), nameof(PressCancel)));
+        // GOIP_COOP_SHORT=1 leaves the ceremonies out.
+        if (System.Environment.GetEnvironmentVariable("GOIP_COOP_SHORT") != "1") foreach (bool host in new[] { true, false })
         {
             yield return Asked(host, typeof(UIFollowerSelectMenuController));
             yield return Asked(host, typeof(UISermonWheelController));
             yield return Asked(host, typeof(UIUpgradePlayerTreeMenuController));
             yield return Crown(host);
         }
+        yield return Customise();
+        yield return BuyFleece();
+        yield return TempleBorders();
+        yield return UpgradeTemple();
+        yield return TwoTrees();
+    }
+
+    // Worn alone it is called after the fleece, and put together with a weapon it is not. What counts is whose parts it has.
+    private static string Fleece(PlayerFarming lamb)
+    {
+        Spine.Skin worn = lamb.Spine.Skeleton.Skin;
+        if (worn == null) return "nothing";
+        var parts = new HashSet<Spine.Attachment>(worn.Attachments.Select(entry => entry.Attachment));
+        return lamb.Spine.Skeleton.Data.Skins.Where(skin => System.Text.RegularExpressions.Regex.IsMatch(skin.Name, "^Lamb_[0-9]+$"))
+            .OrderByDescending(skin => skin.Attachments.Count(entry => parts.Contains(entry.Attachment))).First().Name;
+    }
+
+    private IEnumerator OpenFromAltar(string button)
+    {
+        if (!_host) yield break;
+        Interaction_TempleAltar.Instance.OnInteract(Local.state);
+        UIAltarMenuController altar = null;
+        yield return Within(20f, () => (altar = FindObjectOfType<UIAltarMenuController>()) != null && !altar.IsShowing && !altar.IsHiding, $"No altar menu for {button}");
+        yield return new WaitForSecondsRealtime(0.5f);
+        Field<MMButton>(altar, button).onClick.Invoke();
+    }
+
+    // Both look at the same thing, and it is not what it was.
+    private string _sameBefore;
+    private IEnumerator Same(string key, System.Func<string> what)
+    {
+        yield return new WaitForSecondsRealtime(1.5f);
+        string now = what();
+        MP.Log.Info($"[trial] {key}: {now}");
+        Mark("same-" + key, now);
+        yield return new WaitUntil(() => Partner("same-" + key));
+        if (ReadPartner("same-" + key) != now) throw new System.Exception($"{key}: {now} here, {ReadPartner("same-" + key)} there");
+        if (now == _sameBefore) throw new System.Exception($"{key} changed nothing: {now}");
+        _sameBefore = now;
+        ScreenCapture.CaptureScreenshot(FileName(_role, $"same-{key}.png"));
+        yield return new WaitForSecondsRealtime(0.4f);
+    }
+
+    // With the button held, and then the Lamb puts it on in a scene of its own.
+    private IEnumerator BuyFleece()
+    {
+        const int blue = 5;
+        yield return Within(20f, () => FreeInTemple, "Not free before the new fleece");
+        if (_host) Inventory.AddItem(InventoryItem.ITEM_TYPE.TALISMAN, 1);
+        yield return new WaitForSecondsRealtime(1f);
+        Mark("ask-buy");
+        yield return new WaitUntil(() => Partner("ask-buy"));
+        yield return OpenFromAltar("_playerUpgradesButton");
+        UIPlayerUpgradesMenuController menu = null;
+        yield return Within(20f, () => (menu = FindObjectOfType<UIPlayerUpgradesMenuController>()) != null && !menu.IsShowing, "The crown menu is not on this screen");
+        if (_host)
+        {
+            MonoSingleton<UINavigatorNew>.Instance.NavigateToNew(Field<FleeceItemBuyable[]>(menu, "_fleeceItems").First(one => one.Fleece == blue).GetComponentInChildren<MMButton>());
+            yield return new WaitForSecondsRealtime(1.5f);
+            AccessTools.Method(menu.GetType(), "FleeceItemSelected").Invoke(menu, new object[] { blue });
+        }
+        yield return Within(6f, () => menu.CanvasGroup != null && !menu.CanvasGroup.interactable, "The new fleece does not move to the middle");
+        yield return new WaitForSecondsRealtime(1.6f);
+        yield return HoldAccept("buy", _host);
+        yield return Leave("the new fleece", _host);
+        _sameBefore = null;
+        yield return Same("bought", () => $"{DataManager.Instance.UnlockedFleeces.Contains(blue)}:{DataManager.Instance.PlayerFleece}:{Fleece(_host ? Local : Remote)}");
+        if (!_sameBefore.StartsWith("True:5:Lamb_5")) throw new System.Exception($"The new fleece: {_sameBefore}");
+    }
+
+    // The bar of sins as it fills up: which icons are lit, each time that changes.
+    private readonly List<string> _bar = new List<string>();
+    private IEnumerator WatchBar(System.Func<bool> until)
+    {
+        _bar.Clear();
+        while (!until())
+        {
+            UICultUpgradeProgress bar = FindObjectOfType<UICultUpgradeProgress>();
+            if (bar != null)
+            {
+                string lit = string.Concat(Field<List<UICultUpgradeProgressNode>>(bar, "nodes").Select(node => node.locked ? "-" : "o"));
+                if (_bar.Count == 0 || _bar[_bar.Count - 1] != lit) _bar.Add(lit);
+            }
+            yield return null;
+        }
+    }
+
+    private IEnumerator UpgradeTemple()
+    {
+        yield return Within(20f, () => FreeInTemple, "Not free before the temple");
+        CultUpgradeData.TYPE next = (CultUpgradeData.TYPE)(DataManager.Instance.TempleLevel + 1);
+        if (_host) foreach (StructuresData.ItemCost cost in CultUpgradeData.GetCost(next)) Inventory.AddItem(cost.CostItem, cost.CostValue);
+        yield return new WaitForSecondsRealtime(1f);
+        Mark("ask-temple");
+        yield return new WaitUntil(() => Partner("ask-temple"));
+        yield return OpenFromAltar("_cultUpgradeButton");
+        UICultUpgradesMenuController menu = null;
+        yield return Within(20f, () => (menu = FindObjectOfType<UICultUpgradesMenuController>()) != null && !menu.IsShowing, "The temple menu is not on this screen");
+        yield return new WaitForSecondsRealtime(1f);
+        if (_host) AccessTools.Method(menu.GetType(), "CultUpgradeMainPurchaseSelected").Invoke(menu, new object[] { next });
+        yield return Within(6f, () => menu.CanvasGroup != null && !menu.CanvasGroup.interactable, "The upgrade does not move to the middle");
+        yield return new WaitForSecondsRealtime(1.6f);
+        yield return HoldAccept("temple", _host);
+        // The scene, and then the altar opens this menu by itself.
+        UICultUpgradesMenuController again = null;
+        yield return Within(40f, () => (again = FindObjectOfType<UICultUpgradesMenuController>()) != null && again != menu, "The temple menu does not come back");
+        float seen = Time.realtimeSinceStartup;
+        yield return WatchBar(() => Time.realtimeSinceStartup - seen > 7f);
+        string lights = string.Join(">", _bar);
+        MP.Log.Info($"[trial] sins: {lights}");
+        ScreenCapture.CaptureScreenshot(FileName(_role, "sins.png"));
+        Mark("sins", lights);
+        yield return new WaitUntil(() => Partner("sins"));
+        if (ReadPartner("sins") != lights) throw new System.Exception($"The bar of sins: {lights} here, {ReadPartner("sins")} there");
+        if (_bar.Count < 2) throw new System.Exception($"No icon lights up: {lights}");
+        if (_host) again.OnCancelButtonInput();
+        yield return Leave("the temple", _host);
+    }
+
+    private static bool Lit(object item, string name) => AccessTools.Field(item.GetType(), name).GetValue(item) is Component part && part != null && part.gameObject.activeSelf && (!(part is Behaviour one) || one.enabled);
+
+    private IEnumerator TempleBorders()
+    {
+        yield return Within(20f, () => FreeInTemple, "Not free before the borders");
+        if (_host) DataManager.Instance.TempleLevel = 3;
+        yield return Within(6f, () => DataManager.Instance.TempleLevel == 3, "The temple level does not get here");
+        Mark("ask-borders");
+        yield return new WaitUntil(() => Partner("ask-borders"));
+        yield return OpenFromAltar("_cultUpgradeButton");
+        UICultUpgradesMenuController menu = null;
+        yield return Within(20f, () => (menu = FindObjectOfType<UICultUpgradesMenuController>()) != null && !menu.IsShowing, "The temple menu is not on this screen");
+        string Borders() => string.Join(",", Field<Lamb.UI.Rituals.CultUpgradeItem[]>(menu, "_upgradeShopItems").Select(item => $"{(item.Locked ? "locked" : "open")}{(Lit(item, "_currentBorder") ? "*" : "")}")) +
+            $":{Field<TMPro.TextMeshProUGUI>(menu, "_cultUpgradeItemLevel").text}";
+        _sameBefore = null;
+        yield return Same("borders", Borders);
+        foreach (CultUpgradeData.TYPE border in new[] { (CultUpgradeData.TYPE)101, (CultUpgradeData.TYPE)100 })
+        {
+            if (_host) AccessTools.Method(menu.GetType(), "BorderItemSelected").Invoke(menu, new object[] { border });
+            yield return Same("border-" + (int)border, Borders);
+        }
+        if (_host) menu.OnCancelButtonInput();
+        yield return Leave("borders", _host);
+    }
+
+    // The tree at the shrine belongs to nobody. Both have it open, and one unlocks something the other is about to pay for.
+    private IEnumerator TwoTrees()
+    {
+        yield return Within(20f, () => FreeInTemple, "Not free before the trees");
+        if (_host) UpgradeSystem.AbilityPoints = 5;
+        yield return Within(6f, () => UpgradeSystem.AbilityPoints == 5, "The points do not get here");
+        Mark("ask-trees");
+        yield return new WaitUntil(() => Partner("ask-trees"));
+        UIUpgradeTreeMenuController tree = MonoSingleton<UIManager>.Instance.ShowUpgradeTree();
+        yield return Within(20f, () => !tree.IsShowing, "The tree does not open");
+        string Tree() => $"{string.Concat(NodesOf(tree).Select(node => (int)node.State))}:{Field<TMPro.TextMeshProUGUI>(tree, "_pointsText").text}";
+        _sameBefore = null;
+        yield return Same("trees", Tree);
+        UpgradeTreeNode bought = NodesOf(tree).First(node => node.State == UpgradeTreeNode.NodeState.Available);
+        if (!_host) AccessTools.Method(typeof(UIUpgradeTreeMenuController), "OnNodeSelected").Invoke(tree, new object[] { bought });
+        yield return new WaitForSecondsRealtime(1.5f);
+        if (_host) AccessTools.Method(typeof(UIUpgradeTreeMenuController), "PerformUnlock").Invoke(tree, new object[] { bought });
+        yield return new WaitForSecondsRealtime(4f);
+        yield return Same("trees-" + bought.Upgrade, Tree);
+        if (FindObjectOfType<UIUpgradeUnlockOverlayController>() != null) throw new System.Exception("Still asks to pay for what the partner has unlocked");
+        if (UpgradeSystem.AbilityPoints != 4) throw new System.Exception($"{UpgradeSystem.AbilityPoints} points are left of 5");
+        tree.OnCancelButtonInput();
+        yield return Leave("trees", false);
+    }
+
+    private static bool _cancelling;
+    private static void PressCancel(ref bool __result) => __result |= _cancelling;
+
+    // Only the Lamb has fleeces. The Goat sees the card, each look, and the Lamb wearing it.
+    private IEnumerator Customise()
+    {
+        yield return Within(20f, () => FreeInTemple, "Not free before the fleece");
+        yield return new WaitForSecondsRealtime(1f);
+        Mark("ask-fleece");
+        yield return new WaitUntil(() => Partner("ask-fleece"));
+        if (_host)
+        {
+            Interaction_TempleAltar.Instance.OnInteract(Local.state);
+            UIAltarMenuController altar = null;
+            yield return Within(20f, () => (altar = FindObjectOfType<UIAltarMenuController>()) != null && !altar.IsShowing && !altar.IsHiding, "No altar menu before the fleece");
+            yield return new WaitForSecondsRealtime(0.5f);
+            Field<MMButton>(altar, "_playerUpgradesButton").onClick.Invoke();
+        }
+        UIPlayerUpgradesMenuController menu = null;
+        yield return Within(20f, () => (menu = FindObjectOfType<UIPlayerUpgradesMenuController>()) != null, "The crown menu is not on this screen");
+        // The first time, the game has a new fleece to show.
+        string news = Field<bool>(menu, "_showingFleeces") ? string.Join(",", Field<PlayerFleeceManager.FleeceType[]>(menu, "_showFleeces")) : "nothing";
+        yield return new WaitForSecondsRealtime(2.2f);
+        ScreenCapture.CaptureScreenshot(FileName(_role, "news.png"));
+        MP.Log.Info($"[trial] new in the crown menu: {news}");
+        Mark("news", news);
+        yield return new WaitUntil(() => Partner("news"));
+        if (ReadPartner("news") != news) throw new System.Exception($"New in the crown menu: {news} here, {ReadPartner("news")} there");
+        yield return Within(20f, () => !menu.IsShowing, "The crown menu does not finish opening");
+        yield return new WaitForSecondsRealtime(0.5f);
+        string Shelf() => string.Join(",", Field<FleeceItemBuyable[]>(menu, "_fleeceItems").Select(item => $"{(item.Unlocked ? "own" : "no")}{(Lit(item, "_outline") ? "*" : "")}")) + ":" +
+            string.Join(",", Field<CrownAbilityItemBuyable[]>(menu, "_upgradeShopItems").Select(item => Field<bool>(item, "_unlocked") ? "own" : "no")) + $":{Field<TMPro.TextMeshProUGUI>(menu, "_fleeceCount").text}";
+        _sameBefore = null;
+        yield return Same("shelf", Shelf);
+        foreach (int put in new[] { 2, 0 })
+        {
+            if (_host) AccessTools.Method(menu.GetType(), "FleeceItemSelected").Invoke(menu, new object[] { put });
+            yield return Same("shelf-" + put, () => $"{Shelf()}:{Fleece(_host ? Local : Remote)}");
+        }
+        if (_host) DataManager.Instance.UnlockedFleeces.Add(4);
+        yield return Same("shelf-new", Shelf);
+        // The wheel of the mouse moves the page and leaves the selection where it is.
+        float Scrolled() => Field<MMScrollRect>(menu, "_scrollRect").verticalNormalizedPosition;
+        foreach (float to in new[] { 0f, 1f, 0.5f })
+        {
+            if (_host) Field<MMScrollRect>(menu, "_scrollRect").verticalNormalizedPosition = to;
+            yield return new WaitForSecondsRealtime(1.5f);
+            MP.Log.Info($"[trial] scrolled to {Scrolled():F2} of {to:F2}");
+            if (Mathf.Abs(Scrolled() - to) > 0.02f) throw new System.Exception($"The page is at {Scrolled():F2} and not at {to:F2}");
+            Mark("scrolled" + to);
+            yield return new WaitUntil(() => Partner("scrolled" + to));
+        }
+        src.UI.InfoCards.FleeceInfoCard Card() => Field<src.UI.InfoCards.FleeceInfoCardController>(menu, "_fleeceInfoCardController").CurrentCard;
+        string Look() => $"{Card()?.originalFleeceCache}:{Card()?.fleeceCache}:{Fleece(_host ? Local : Remote)}";
+        if (_host)
+        {
+            MonoSingleton<UINavigatorNew>.Instance.NavigateToNew(Field<FleeceItemBuyable[]>(menu, "_fleeceItems").First(one => one.Fleece == DataManager.Instance.PlayerFleece).GetComponentInChildren<MMButton>());
+            yield return new WaitForSecondsRealtime(1.5f);
+            menu.StartCoroutine((IEnumerator)AccessTools.Method(menu.GetType(), "FocusCardFleece").Invoke(menu, new object[] { Card().RectTransform, Card()._redOutline, null }));
+        }
+        yield return Within(6f, () => menu.CanvasGroup != null && !menu.CanvasGroup.interactable, "The fleece does not move to the middle");
+        yield return new WaitForSecondsRealtime(1.8f);
+        string before = Look();
+        Mark("lookBegin");
+        yield return new WaitUntil(() => Partner("lookBegin"));
+        for (int step = 0; step < 2; step++)
+        {
+            if (_host) Card().NextFleece();
+            yield return new WaitForSecondsRealtime(1f);
+            MP.Log.Info($"[trial] fleece look {step}: {Look()}, before {before}");
+            Mark("look" + step, Look());
+            yield return new WaitUntil(() => Partner("look" + step));
+            if (ReadPartner("look" + step) != Look()) throw new System.Exception($"Fleece look {step}: {Look()} here, {ReadPartner("look" + step)} there");
+            if (Look() == before) throw new System.Exception($"The fleece did not change: {before}");
+            before = Look();
+            Mark("looked" + step);
+            yield return new WaitUntil(() => Partner("looked" + step));
+        }
+        ScreenCapture.CaptureScreenshot(FileName(_role, "fleece.png"));
+        yield return new WaitForSecondsRealtime(0.5f);
+        Mark("fleeceSeen");
+        yield return new WaitUntil(() => Partner("fleeceSeen"));
+        if (_host)
+        {
+            MonoSingleton<UINavigatorNew>.Instance.LockInput = _cancelling = true;
+            yield return new WaitForEndOfFrame();
+            yield return null;
+            MonoSingleton<UINavigatorNew>.Instance.LockInput = _cancelling = false;
+        }
+        yield return Within(5f, () => menu != null && menu.CanvasGroup.interactable, "The fleece does not go back");
+        yield return new WaitForSecondsRealtime(0.5f);
+        if (menu == null || menu.IsHiding) throw new System.Exception("Putting the fleece back closed the menu");
+        if (MonoSingleton<UINavigatorNew>.Instance.LockInput) throw new System.Exception("Menus stay locked after the fleece");
+        Mark("fleeceBack");
+        yield return new WaitUntil(() => Partner("fleeceBack"));
+        if (_host) menu.OnCancelButtonInput();
+        yield return Leave("fleece", _host);
+        Mark("fleeceDone", $"{DataManager.Instance.PlayerFleece}:{DataManager.Instance.PlayerVisualFleece}:{Fleece(_host ? Local : Remote)}");
+        yield return new WaitUntil(() => Partner("fleeceDone"));
+        if (ReadPartner("fleeceDone") != $"{DataManager.Instance.PlayerFleece}:{DataManager.Instance.PlayerVisualFleece}:{Fleece(_host ? Local : Remote)}")
+            throw new System.Exception("The Lamb wears something else on the other screen");
     }
 
     private static bool _pressing;
