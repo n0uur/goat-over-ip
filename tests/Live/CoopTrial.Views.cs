@@ -79,7 +79,7 @@ public sealed partial class CoopTrial
         yield return Both("viewsBegin");
 
         // Two followers fight.
-        var where = new Vector3(20f, -30f, 0f);
+        var where = new Vector3(10f, -14f, 0f);
         if (_host) HUD_Manager.Instance.SetFightingTarget(new HUD_Manager.FightingTarget(where));
         yield return Within(4f, () => ViewsField("Fight") is Vector3 at && Vector3.Distance(at, where) < 0.1f, "The fight is not known here");
         yield return new WaitForSecondsRealtime(1.5f);
@@ -88,9 +88,40 @@ public sealed partial class CoopTrial
         Shot("fight");
         if (!widget.gameObject.activeInHierarchy) throw new Exception("No pointer to the fight");
         yield return Both("fightSeen");
+        // The Goat goes there, and then only the Lamb still needs to be told where it is.
+        Vector3 stood = Local.transform.position;
+        if (!_host)
+        {
+            Local.transform.position = where + new Vector3(1.5f, 0f);
+            CameraFollowTarget.Instance.SnapTo(Local.transform.position);
+        }
+        yield return new WaitForSecondsRealtime(2f);
+        MP.Log.Info($"[trial] fight pointer with the Goat next to it: {widget.gameObject.activeInHierarchy}");
+        Shot("fight-near");
+        if (widget.gameObject.activeInHierarchy != _host) throw new Exception(_host ? "No pointer to the fight once the Goat is there" : "Still points to a fight next to this player");
+        yield return Both("fightNear");
+        if (!_host)
+        {
+            Local.transform.position = stood;
+            CameraFollowTarget.Instance.SnapTo(stood);
+        }
+        yield return new WaitForSecondsRealtime(1f);
         if (_host) HUD_Manager.Instance.ClearFightingTarget();
         yield return Within(4f, () => ViewsField("Fight") == null, "The fight never ends here");
         yield return Both("fightOver");
+
+        // Lightning is about to strike somewhere else.
+        if (_host) HUD_Manager.Instance.SetLightningTarget(new SeasonsManager.LightningTarget(where));
+        yield return Within(4f, () => ViewsField("Lightning") is Vector3 at && Vector3.Distance(at, where) < 0.1f, "The lightning is not known here");
+        yield return new WaitForSecondsRealtime(1.5f);
+        var bolt = Field<UnityEngine.UI.Image>(HUD_Manager.Instance, "_lightningWidget");
+        MP.Log.Info($"[trial] lightning pointer shown={bolt.gameObject.activeInHierarchy}");
+        Shot("lightning");
+        if (!bolt.gameObject.activeInHierarchy) throw new Exception("No pointer to the lightning");
+        yield return Both("lightningSeen");
+        if (_host) HUD_Manager.Instance.ClearLightningTarget();
+        yield return Within(4f, () => ViewsField("Lightning") == null, "The lightning never ends here");
+        yield return Both("lightningOver");
 
         // A blueprint found by one opens for both, and each closes their own.
         for (int turn = 0; turn < 2; turn++)

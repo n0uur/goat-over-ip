@@ -28,7 +28,7 @@ public sealed partial class CoopTrial
         {
             DataManager cult = DataManager.Instance;
             cult.CultName = "The Trial";
-            if (!Only("cult") && !Only("ceremony")) return;
+            if (!Only("cult") && !Only("ceremony") && !Only("ritual") && !Rites) return;
             // Everything the altar can offer.
             cult.FirstDoctrineStone = cult.HasOnboardedCultLevel = true;
             cult.Doctrine_WorkWorship_Level = cult.Doctrine_Food_Level = 1;
@@ -86,6 +86,12 @@ public sealed partial class CoopTrial
             UIMenuBase menu = null;
             yield return Within(15f, () => (menu = (UIMenuBase)FindObjectOfType(page.Menu)) != null && !menu.IsShowing, $"{page.Menu.Name} of the {turn} is not here");
             yield return new WaitForSecondsRealtime(0.8f);
+            if (menu is UIPlayerUpgradesMenuController)
+            {
+                object shelf = AccessTools.Field(typeof(UIPlayerUpgradesMenuController), "_fleeceContainer").GetValue(menu);
+                bool fleeces = (shelf as GameObject ?? ((Component)shelf).gameObject).activeSelf;
+                if (fleeces != hostOpens) throw new System.Exception(fleeces ? "The Goat is offered fleeces" : "The Lamb is offered no fleeces");
+            }
             if (opens)
             {
                 var choices = menu.GetComponentsInChildren<MMButton>(false).Where(b => b.isActiveAndEnabled && b.interactable).ToArray();

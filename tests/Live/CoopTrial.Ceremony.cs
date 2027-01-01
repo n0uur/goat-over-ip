@@ -226,14 +226,19 @@ public sealed partial class CoopTrial
 
     // How many of the new decorations stand, each time one is added, and how long it takes from the first to the last.
     private readonly List<string> _decorated = new List<string>();
-    private float _decorating;
+    private float _decorating, _shaken;
     private bool _bookDuring;
     private IEnumerator WatchDecorations(System.Func<bool> until)
     {
         _decorated.Clear();
+        _shaken = 0f;
+        Transform eye = CameraManager.instance.CameraRef.transform;
+        MP.Log.Info($"[trial] camera: {string.Join(" < ", eye.GetComponentsInParent<Transform>(true).Select(part => $"{part.name}[{string.Join("+", part.GetComponents<MonoBehaviour>().Where(one => one != null).Select(one => one.GetType().Name))}]"))}");
         float first = 0f;
         while (!until())
         {
+            // Once it stands still otherwise: how far the shake turns it.
+            if (_decorated.Count > 3) _shaken = Mathf.Max(_shaken, Mathf.Abs(Mathf.DeltaAngle(eye.eulerAngles.z, 0f)), Mathf.Abs(Mathf.DeltaAngle(eye.eulerAngles.y, 0f)));
             TempleDecorationsManager temple = TempleDecorationsManager.Instance;
             var parts = temple == null ? null : Field<List<GameObject>>(temple, "individualDecorationsToAnimate");
             if (parts != null && parts.Count > 0)
@@ -284,6 +289,10 @@ public sealed partial class CoopTrial
         Mark("decorated-" + key, decorated);
         yield return new WaitUntil(() => Partner("decorated-" + key));
         if (_decorated.Count < 2 || ReadPartner("decorated-" + key) != decorated) throw new System.Exception($"New decorations: {decorated} here, {ReadPartner("decorated-" + key)} there");
+        Mark("shaken-" + key, _shaken.ToString("F3", System.Globalization.CultureInfo.InvariantCulture));
+        yield return new WaitUntil(() => Partner("shaken-" + key));
+        float shakenThere = float.Parse(ReadPartner("shaken-" + key), System.Globalization.CultureInfo.InvariantCulture);
+        MP.Log.Info($"[trial] {key} shakes the picture by {_shaken:F3} here and {shakenThere:F3} there");
         float seen = Time.realtimeSinceStartup;
         yield return WatchBar(() => Time.realtimeSinceStartup - seen > 7f);
         string lights = string.Join(">", _bar);
@@ -410,7 +419,12 @@ public sealed partial class CoopTrial
         yield return Same("shelf", Shelf);
         foreach (int put in new[] { 2, 0 })
         {
-            if (_host) AccessTools.Method(menu.GetType(), "FleeceItemSelected").Invoke(menu, new object[] { put });
+            if (_host)
+            {
+                MonoSingleton<UINavigatorNew>.Instance.NavigateToNew(Field<FleeceItemBuyable[]>(menu, "_fleeceItems").First(one => one.Fleece == put).GetComponentInChildren<MMButton>());
+                yield return new WaitForSecondsRealtime(0.5f);
+                AccessTools.Method(menu.GetType(), "FleeceItemSelected").Invoke(menu, new object[] { put });
+            }
             yield return Same("shelf-" + put, () => $"{Shelf()}:{Fleece(_host ? Local : Remote)}");
         }
         if (_host) DataManager.Instance.UnlockedFleeces.Add(4);

@@ -32,6 +32,8 @@ public sealed partial class CoopTrial : BaseUnityPlugin
 
     private void Awake()
     {
+        // The game clears away whatever it does not know, and the setting of BepInEx against that gets lost when several games start at once.
+        gameObject.hideFlags = HideFlags.HideAndDontSave;
         if (Environment.GetEnvironmentVariable("GOIP_COOP_GOD") == "1")
         {
             new Harmony("com.n0uur.goatoverip.trial").Patch(AccessTools.Method(typeof(HealthPlayer), nameof(HealthPlayer.DealDamage)), new HarmonyMethod(typeof(CoopTrial), nameof(Unhurt)));
@@ -517,7 +519,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
             yield break;
         }
         // GOIP_COOP_ONLY=join ends when the Goat has arrived, =cult when both are back from the Temple.
-        if (Only("join") || Only("cult") || Only("ceremony"))
+        if (Only("join") || Only("cult") || Only("ceremony") || Only("ritual") || Rites)
         {
             yield return CheckMarker();
             if (Only("cult")) yield return AnnounceRecruit();
@@ -885,6 +887,9 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         FollowerRecruit mine = waiting[_host ? 0 : 1];
         int id = mine.Follower.Brain.Info.ID;
         Local.transform.position = mine.transform.position + new Vector3(0f, -0.5f);
+        // Trees and rubble are strewn about anew in every cult, and may offer themselves first.
+        foreach (Interaction other in FindObjectsOfType<Interaction>())
+            if (!(other is FollowerRecruit) && (other is Interaction_PlayerClearRubble || other is Interaction_WoodcuttingRubble) && Vector3.Distance(other.transform.position, mine.transform.position) < 5f) other.enabled = false;
         CameraFollowTarget.Instance.SnapTo(Local.transform.position);
         yield return Within(20f, () => Local.interactor.CurrentInteraction == mine, () => WhyNoPrompt(mine));
         MP.Log.Info($"[trial] asks for newcomer {id}: focus {MP.Runtime.InteractionSync.LocalFocus.Component}, partner {MP.Runtime.InteractionSync.RemoteFocus.Component}, state {Local.state.CURRENT_STATE}, walking {PlayerFarming.AnyPlayerGotoAndStopping()}, black bars {LetterBox.IsPlaying}, scene {MP.Runtime.NativeSequencePlaying}");
@@ -988,6 +993,11 @@ public sealed partial class CoopTrial : BaseUnityPlugin
             yield return null;
         }
         MP.Log.Info($"[trial] door: {door.name} at {door.transform.position} used={Traverse.Create(door).Field("_triggered").GetValue<bool>()} collider={Local.circleCollider2D} state={Local.state.CURRENT_STATE} partner={MP.Runtime.Session.GetPrimaryRemote()?.Location} body={PlayerFarming.IsAnyPlayerCarryingBody()}");
+        if (Rites)
+        {
+            yield return Gather();
+            yield return Injuries();
+        }
         Mark("templeReady");
         yield return new WaitUntil(() => Partner("templeReady"));
         if (_host) AccessTools.Method(typeof(EnterBuilding), "OnTriggerEnter2D").Invoke(door, new object[] { Local.circleCollider2D });
@@ -1009,6 +1019,8 @@ public sealed partial class CoopTrial : BaseUnityPlugin
         Mark("temple");
         yield return new WaitUntil(() => Partner("temple"));
         if (Only("ceremony")) yield return Ceremonies();
+        else if (Only("ritual")) yield return Rituals();
+        else if (Rites) yield return EveryRite();
         else
         {
             yield return AltarMenu(hostOpens: true);
@@ -1041,6 +1053,7 @@ public sealed partial class CoopTrial : BaseUnityPlugin
             Spine.TrackEntry track = (_host ? lamb : goat).Spine.AnimationState?.GetCurrent(0);
             bool ends = own != null && track?.Animation?.Name != own;
             if (ends && done < 0.97f) _cutShort = $"{own} at {done:P0}";
+            if (lamb.Spine.AnimationState?.GetCurrent(0)?.Animation?.Name == "spawn-goat" && !lamb.Spine.GetComponent<MeshRenderer>().enabled) _cutShort = "the Lamb, who is not to be seen,";
             own = track?.Animation?.Name == (_host ? "spawn-goat" : "respawn-fast-goat") ? track.Animation.Name : null;
             if (own != null) done = track.TrackTime / track.Animation.Duration;
             if (now != last) MP.Log.Info($"[trial] film {at:F2}: {last = now}");
