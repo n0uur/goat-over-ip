@@ -182,10 +182,29 @@ namespace GoatOverIP.Plugin.Runtime
                 return false;
             }
 
+            // What enemies break is told by the host, whose enemies they are. Here they may stand a little elsewhere.
+            if (_session.IsClient && by == null && !_applyingPartnerHit && victim.team == Health.Team.Neutral && !Encounter.IsWeapon(victim) && IsPuppets(attacker))
+            {
+                result = true;
+                return false;
+            }
+
             Enter(victim, ref state);
             if (Encounter.IsWeapon(victim) || victim.team == Health.Team.Neutral) state.PropHit = true;
             else state.EnemyHit = _session.IsHost;
             return true;
+        }
+
+        private bool IsPuppets(GameObject attacker)
+        {
+            if (attacker == null) return false;
+            Health enemy = attacker.GetComponentInParent<Health>();
+            if (enemy == null)
+            {
+                GameObject owner = Health.GetSpellOwner(attacker);
+                enemy = owner != null ? owner.GetComponent<Health>() : null;
+            }
+            return enemy != null && Encounter.IsPuppet(enemy);
         }
 
         // Outside dungeons: grass, pots and the like. The partner's avatar walks and rolls here only for show, what it really breaks is
@@ -637,6 +656,7 @@ namespace GoatOverIP.Plugin.Runtime
                 prop = candidate;
             }
             if (prop == null) prop = EncounterValues.FindPath(path)?.GetComponent<Health>();
+            if (prop == null && EncounterSyncService.InDungeon) Plugin.Runtime.Broken.NotHere(name, position);
             if (prop == null || prop.team != Health.Team.Neutral || prop.HP <= 0f) return;
             GameObject attacker = byPartner && Partner != null ? Partner.gameObject : prop.gameObject;
             ApplyPartnerHit(() => prop.DealDamage(prop.CurrentHP + 1f, attacker, location, BreakBlocking: true, type, dealDamageImmediately: true));

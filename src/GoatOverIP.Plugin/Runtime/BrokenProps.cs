@@ -21,6 +21,10 @@ namespace GoatOverIP.Plugin.Runtime
         private readonly Dictionary<EncounterScope, List<Entry>> _rooms = new Dictionary<EncounterScope, List<Entry>>();
         private readonly HashSet<EncounterScope> _told = new HashSet<EncounterScope>();
         private readonly List<Entry> _pending = new List<Entry>();
+        // Broken by the partner a moment before they appeared here.
+        private readonly List<Entry> _early = new List<Entry>();
+        private uint _earlyRoom;
+        private float _earlyUntil, _nextEarly;
         private uint _pendingRoom;
         private float _until, _next;
         private int _cleared;
@@ -78,8 +82,38 @@ namespace GoatOverIP.Plugin.Runtime
             _next = _cleared = 0;
         }
 
+        /// <summary>The partner broke something that is not here, or not yet.</summary>
+        internal void NotHere(string name, Vector3 place)
+        {
+            uint room = _runtime.EncounterSync.Room;
+            if (room != _earlyRoom) _early.Clear();
+            _earlyRoom = room;
+            _earlyUntil = Time.unscaledTime + Patience;
+            _early.Add(new Entry { Name = name, Place = place });
+        }
+
+        private void TickEarly()
+        {
+            if (_early.Count == 0 || Time.unscaledTime < _nextEarly) return;
+            _nextEarly = Time.unscaledTime + Interval;
+            if (_runtime.EncounterSync.Room != _earlyRoom || Time.unscaledTime > _earlyUntil)
+            {
+                _early.Clear();
+                return;
+            }
+            for (int i = _early.Count - 1; i >= 0; i--)
+            {
+                Health prop = Find(_early[i], SamePlace);
+                if (prop == null) continue;
+                _early.RemoveAt(i);
+                Break(prop);
+                _runtime.Log.Info($"[ENCOUNTER] {prop.name} had been broken before it appeared here.");
+            }
+        }
+
         internal void Tick()
         {
+            TickEarly();
             if (_pending.Count == 0 || Time.unscaledTime < _next) return;
             _next = Time.unscaledTime + Interval;
             uint room = _runtime.EncounterSync.Room;
