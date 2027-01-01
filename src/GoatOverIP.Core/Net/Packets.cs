@@ -134,7 +134,7 @@ namespace GoatOverIP.Core.Net
         {
             NetWriter w = new NetWriter(PacketType.HandshakeRequest, 64);
             w.WriteInt32(ProtocolConstants.ProtocolVersion);
-            w.WriteString(modVersion ?? "0.2.1");
+            w.WriteString(modVersion ?? "0.3.0");
             w.WriteString(playerName ?? "Goat");
             w.WriteBool(ownsWoolhaven);
             return w.ToArray();

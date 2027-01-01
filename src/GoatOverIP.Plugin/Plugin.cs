@@ -11,8 +11,8 @@ namespace GoatOverIP.Plugin
     {
         public const string PluginGuid = "com.n0uur.goatoverip";
         public const string PluginName = "Goat over IP";
-        public const string PluginVersion = "0.2.1";
-        public const string DisplayVersion = "0.2.1-alpha";
+        public const string PluginVersion = "0.3.0";
+        public const string DisplayVersion = "0.3.0-alpha";
 
         public static Plugin Instance { get; private set; }
         public static LaunchOptions Options { get; private set; }

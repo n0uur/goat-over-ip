@@ -1,12 +1,12 @@
 #!/bin/bash
 # Builds Goat over IP against the macOS game and packages it with BepInEx for macOS.
 # Usage: scripts/package-mac.sh [game folder]
-# The game folder is only read. The result is dist/GoatOverIP-v0.2.1-alpha-macOS.zip.
+# The game folder is only read. The result is dist/GoatOverIP-v0.3.0-alpha-macOS.zip.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 game_dir="${1:-$HOME/Library/Application Support/Steam/steamapps/common/Cult of the Lamb}"
-out_zip="$root/dist/GoatOverIP-v0.2.1-alpha-macOS.zip"
+out_zip="$root/dist/GoatOverIP-v0.3.0-alpha-macOS.zip"
 
 bepinex_version="5.4.23.6"
 bepinex_zip="BepInEx_macos_universal_${bepinex_version}.zip"

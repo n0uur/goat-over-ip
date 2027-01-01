@@ -2,12 +2,12 @@
 # Packages Goat over IP with BepInEx for Windows, on a Mac. The mod is the same .NET code on both systems, so it is
 # built against the macOS game.
 # Usage: scripts/package-windows.sh [game folder]
-# The game folder is only read. The result is dist/GoatOverIP-v0.2.1-alpha-ForFriend.zip.
+# The game folder is only read. The result is dist/GoatOverIP-v0.3.0-alpha-ForFriend.zip.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 game_dir="${1:-$HOME/Library/Application Support/Steam/steamapps/common/Cult of the Lamb}"
-out_zip="$root/dist/GoatOverIP-v0.2.1-alpha-ForFriend.zip"
+out_zip="$root/dist/GoatOverIP-v0.3.0-alpha-ForFriend.zip"
 
 bepinex_version="5.4.23.6"
 bepinex_zip="BepInEx_win_x64_${bepinex_version}.zip"
