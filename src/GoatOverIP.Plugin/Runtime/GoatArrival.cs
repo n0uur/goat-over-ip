@@ -34,6 +34,8 @@ namespace GoatOverIP.Plugin.Runtime
         public int Shown { get; private set; }
         /// <summary>The Goat is here, with or without a show.</summary>
         public bool Over => !_expected && _show == null;
+        /// <summary>The Lamb is summoning right now.</summary>
+        internal bool Plays => _show != null;
         /// <summary>The guest waits unseen, and can do nothing meanwhile.</summary>
         internal bool Holds => _held;
 

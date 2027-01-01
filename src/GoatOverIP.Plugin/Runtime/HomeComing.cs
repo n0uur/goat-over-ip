@@ -120,7 +120,8 @@ namespace GoatOverIP.Plugin.Runtime
             Spine.TrackEntry track = partner.Spine.AnimationState.GetCurrent(0);
             bool rising = track?.Animation?.Name == "warp-in-up", leaving = track?.Animation?.Name == "warp-out-down";
             Leave(circle, partner, leaving, rising, busy);
-            Gather(circle, partner, rising || leaving, busy);
+            // Somebody who summons the Goat on the circle has been standing there.
+            Gather(circle, partner, rising || leaving || runtime.Arrival.Plays || track?.Animation?.Name == "spawn-goat", busy);
             if ((rising || leaving) && Burst(track.Animation, out float begins, out float ends) && track.TrackTime >= begins && track.TrackTime < ends) Paint(circle, partner);
             else Unpaint(circle, partner);
         }
