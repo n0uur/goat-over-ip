@@ -1019,8 +1019,9 @@ namespace GoatOverIP.Plugin.Runtime
             CameraFollowTarget camera = CameraFollowTarget.Instance;
             if (camera == null) return;
             _nextView = Now + ViewInterval;
-            Vector3 position = camera.transform.position;
-            Vector3 angles = camera.transform.eulerAngles;
+            // Without the shake, which turns what the camera hangs on. Every machine shakes its own.
+            Vector3 position = camera.TargetCamera == null && !float.IsNaN(camera.CurrentPosition.x) ? camera.CurrentPosition : camera.transform.position;
+            Vector3 angles = camera.transform.localEulerAngles;
             var view = new CutsceneView
             {
                 Stage = _stageId,
@@ -1198,9 +1199,9 @@ namespace GoatOverIP.Plugin.Runtime
         {
             if (!_mirroring || !_hasView || camera != CameraFollowTarget.Instance) return true;
             float t = 1f - Mathf.Exp(-12f * Mathf.Min(Time.unscaledDeltaTime, 0.1f));
-            Vector3 position = Vector3.Lerp(camera.transform.position, new Vector3(_view.X, _view.Y, _view.Z), t);
-            camera.transform.SetPositionAndRotation(position,
-                Quaternion.Slerp(camera.transform.rotation, Quaternion.Euler(_view.Pitch, _view.Yaw, _view.Roll), t));
+            Vector3 position = Vector3.Lerp(float.IsNaN(camera.CurrentPosition.x) ? camera.transform.position : camera.CurrentPosition, new Vector3(_view.X, _view.Y, _view.Z), t);
+            camera.transform.position = position;
+            camera.transform.localRotation = Quaternion.Slerp(camera.transform.localRotation, Quaternion.Euler(_view.Pitch, _view.Yaw, _view.Roll), t);
             camera.CurrentPosition = position;
             // MMConversation waits for this before showing its first line.
             SetCameraMoving(camera, false);
