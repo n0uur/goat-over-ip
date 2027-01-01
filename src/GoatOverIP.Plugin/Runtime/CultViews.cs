@@ -10,6 +10,21 @@ namespace GoatOverIP.Plugin.Runtime
         private static readonly AccessTools.FieldRef<Action<bool, NotificationData>> FaithUpdated =
             AccessTools.StaticFieldRefAccess<Action<bool, NotificationData>>(AccessTools.Field(typeof(CultFaithManager), "OnUpdateFaith"));
 
+        // Rituals that last have an icon with the time that is left. When they were declared, and what shows it.
+        private static readonly Dictionary<string, string> LastingRituals = new Dictionary<string, string>
+        {
+            ["LastHolidayDeclared"] = "OnHolidayRitualBegan", ["LastWorkThroughTheNight"] = "OnWorkThroughNightRitualBegan", ["LastFastDeclared"] = "OnFastRitualBegan",
+            ["LastFishingDeclared"] = "OnFishingRitualBegan", ["LastBrainwashed"] = "OnBrainwashingRitualBegan", ["LastEnlightenment"] = "OnEnlightenmentRitualBegan",
+            ["LastHalloween"] = "OnHalloweenRitualBegan", ["LastPurgeDeclared"] = "OnPurgeRitualBegan", ["LastNudismDeclared"] = "OnNudismRitualBegan",
+            ["LastRanchRitualMeat"] = "OnRanchMeatRitualBegan", ["LastRanchRitualHarvest"] = "OnRanchHarvestRitualBegan"
+        };
+
+        private static void ShowLasting(string began)
+        {
+            Lamb.UI.UIDynamicNotificationCenter icons = Lamb.UI.UIDynamicNotificationCenter.Instance;
+            if (icons != null) AccessTools.Method(typeof(Lamb.UI.UIDynamicNotificationCenter), began).Invoke(icons, null);
+        }
+
         private static int _abilityPoints = -1;
         private static readonly HashSet<UpgradeSystem.Type> Upgrades = new HashSet<UpgradeSystem.Type>();
         private static readonly HashSet<DoctrineUpgradeSystem.DoctrineType> Doctrines = new HashSet<DoctrineUpgradeSystem.DoctrineType>();
@@ -44,6 +59,12 @@ namespace GoatOverIP.Plugin.Runtime
             if (fields.Contains("ShowCultHunger") && cult.ShowCultHunger && HungerBar.Instance != null) guard(HungerBar.Instance.Reveal);
             if (fields.Contains("ShowCultIllness") && cult.ShowCultIllness && IllnessBar.Instance != null) guard(IllnessBar.Instance.Reveal);
             if (fields.Contains("ShowCultWarmth") && cult.ShowCultWarmth && WarmthBar.Instance != null) guard(WarmthBar.Instance.Reveal);
+            foreach (KeyValuePair<string, string> ritual in LastingRituals)
+                if (fields.Contains(ritual.Key)) guard(() => ShowLasting(ritual.Value));
+            // Whoever is in the temple sees the light change when it does for the one who performs. This comes before the ritual has even begun.
+            bool watching = PlayerFarming.Location == FollowerLocation.Church;
+            if (!watching && fields.Contains("LastHalloween") && FollowerBrainStats.IsBloodMoon && BaseLocationManager.Instance != null) guard(BaseLocationManager.Instance.EnableBloodMoon);
+            if (!watching && fields.Contains("LastNudismDeclared") && FollowerBrainStats.IsNudism && BaseLocationManager.Instance != null) guard(BaseLocationManager.Instance.EnableNudism);
             if (fields.Contains("CurrentWeatherEvent")) guard(ClientClock.WeatherEventChanged);
 
             foreach (KeyValuePair<ObjectivesData, string> pair in new List<KeyValuePair<ObjectivesData, string>>(objectives))

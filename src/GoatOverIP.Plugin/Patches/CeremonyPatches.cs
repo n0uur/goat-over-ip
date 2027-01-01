@@ -45,6 +45,65 @@ namespace GoatOverIP.Plugin.Patches
             typeof(float), typeof(bool), typeof(bool), typeof(bool), typeof(string), typeof(string), typeof(bool))]
         private static void Orb(GameObject __0, Vector3 __1, Color __2, float __4, float __5) => Show?.OnOrb(__0, __1, __2, __4, __5);
 
+        // ---------------- EFFECTS ----------------
+
+        private static CeremonyEffects Effects => Plugin.Runtime?.SplitLocationSync?.Ceremonies?.Effects;
+
+        [HarmonyPatch]
+        private static class EffectPatch
+        {
+            private static IEnumerable<MethodBase> TargetMethods() => CeremonyEffects.All;
+            private static void Prefix(MethodBase __originalMethod, object[] __args)
+            {
+                CeremonyEffects.Enter();
+                Effects?.OnCall(__originalMethod, __args);
+            }
+
+            private static void Finalizer() => CeremonyEffects.Leave();
+        }
+
+        [HarmonyPostfix, HarmonyPatch(typeof(AudioManager), nameof(AudioManager.CreateLoop), typeof(string), typeof(GameObject), typeof(bool), typeof(bool))]
+        private static void LoopOn(string soundPath, FMOD.Studio.EventInstance __result) => Effects?.OnLoop(soundPath, __result);
+
+        [HarmonyPostfix, HarmonyPatch(typeof(AudioManager), nameof(AudioManager.CreateLoop), typeof(string), typeof(bool), typeof(bool))]
+        private static void Loop(string soundPath, FMOD.Studio.EventInstance __result) => Effects?.OnLoop(soundPath, __result);
+
+        [HarmonyPatch]
+        private static class CostumePatch
+        {
+            private static MethodBase TargetMethod() => Costumes.Method;
+            private static void Postfix(object[] __args) => Costumes.Note(__args);
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(BiomeBaseManager), nameof(BiomeBaseManager.ActivateChurch), typeof(bool))]
+        private static void ToTemple() => Plugin.Runtime?.SplitLocationSync?.Ceremonies?.OnBackInTemple();
+
+        // Loaded objects arrive later, when nothing tells any more who asked for them.
+        [HarmonyPatch]
+        private static class LoadedPatch
+        {
+            private static IEnumerable<MethodBase> TargetMethods()
+            {
+                foreach (MethodInfo method in typeof(UnityEngine.AddressableAssets.Addressables).GetMethods(BindingFlags.Public | BindingFlags.Static))
+                    if (method.Name == "InstantiateAsync") yield return method;
+            }
+
+            private static void Postfix(UnityEngine.ResourceManagement.AsyncOperations.AsyncOperationHandle<GameObject> __result)
+            {
+                CeremonyThings things = Plugin.Runtime?.SplitLocationSync?.Ceremonies?.Things;
+                if (things != null && things.IsCreating()) __result.Completed += loaded => things.Add(loaded.Result);
+            }
+        }
+
+        [HarmonyPostfix, HarmonyPatch(typeof(LocationManager), nameof(LocationManager.EnableBloodMoon))]
+        private static void Blood(LocationManager __instance) => Effects?.OnMood(__instance, blood: true);
+
+        [HarmonyPostfix, HarmonyPatch(typeof(LocationManager), nameof(LocationManager.EnableNudism))]
+        private static void Nudism(LocationManager __instance) => Effects?.OnMood(__instance, blood: false);
+
+        [HarmonyPrefix, HarmonyPatch(typeof(AudioManager), nameof(AudioManager.StopLoop))]
+        private static void LoopEnd(FMOD.Studio.EventInstance instance) => Effects?.OnLoopEnd(instance);
+
         [HarmonyPrefix, HarmonyPatch(typeof(UICultUpgradeProgress), nameof(UICultUpgradeProgress.UpgradeSequence))]
         private static void Shine(UICultUpgradeProgress __instance)
         {

@@ -70,6 +70,8 @@ namespace GoatOverIP.Core.Sync
             if (typeof(V) == typeof(float) && _rule.Epsilon > 0)
             {
                 float a = (float)(object)value, b = (float)(object)old;
+                // No distance to something that is not a number is ever large enough.
+                if (float.IsNaN(a) || float.IsNaN(b)) return float.IsNaN(a) != float.IsNaN(b);
                 // Reaching or leaving zero is an event (starving, empty, lit), however small the step.
                 return Math.Abs(a - b) >= _rule.Epsilon || (a == 0f) != (b == 0f);
             }

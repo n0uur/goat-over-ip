@@ -163,6 +163,15 @@ namespace GoatOverIP.Plugin.Patches
         [HarmonyPatch(typeof(FaithBarFake), nameof(FaithBarFake.Play))]
         private static void FaithBar_Postfix(float faithAmount) => Ceremonies?.OnFaithBar(faithAmount);
 
+        // The bar is loaded first, and has just been set to the faith of this machine.
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(FaithBarFake), "SequenceIE")]
+        private static void FaithBar_Begins(BarController ___barController)
+        {
+            if (CeremonySync.FaithFrom is float from && !FollowerBrainStats.BrainWashed) ___barController.SetBarSize(from / 85f, false, true);
+            CeremonySync.FaithFrom = null;
+        }
+
         [HarmonyPostfix]
         [HarmonyPatch(typeof(AudioManager), nameof(AudioManager.PlayOneShot), typeof(string))]
         private static void PlayOneShot_Postfix(string soundPath) => Ceremonies?.OnSound(soundPath);

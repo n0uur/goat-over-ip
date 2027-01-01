@@ -97,7 +97,11 @@ namespace GoatOverIP.Plugin.Patches
         private static void OnCreated(UnityEngine.Object original, UnityEngine.Object clone)
         {
             if (EncounterContext.BrainRunning) Sync?.Mirror.OnCreated(original, clone);
-            else Plugin.Runtime?.CombatSync?.OnCreated(clone);
+            else
+            {
+                Plugin.Runtime?.CombatSync?.OnCreated(clone);
+                Plugin.Runtime?.SplitLocationSync?.Ceremonies?.Things?.OnCreated(clone);
+            }
         }
 
         // The loaded object is configured in a callback, long after the brain has gone on.

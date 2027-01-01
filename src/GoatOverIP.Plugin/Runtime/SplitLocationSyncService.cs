@@ -389,13 +389,23 @@ namespace GoatOverIP.Plugin.Runtime
             public GameObject Item;
             public Func<Spine.AnimationState> State;
             public Func<SkeletonData> Data;
+            // It rises, sinks or grows.
+            public bool Moves;
+            public ParticleSystem Particles;
+            public Animator Animator;
+            public PlayerFarming Player;
         }
 
         private struct PropState
         {
-            public bool Active, Loop;
+            public bool Active, Loop, Emits;
             public string Animation;
-            public bool SameAs(PropState other) => Active == other.Active && Loop == other.Loop && Animation == other.Animation;
+            // Of an animator.
+            public int Clip;
+            public Color Tint;
+            public Vector3 Place, Scale;
+            public bool SameAs(PropState other) => Active == other.Active && Loop == other.Loop && Animation == other.Animation && Emits == other.Emits && Clip == other.Clip && Tint == other.Tint &&
+                Place == other.Place && Scale == other.Scale;
         }
 
         private sealed class HostMenu
@@ -457,11 +467,13 @@ namespace GoatOverIP.Plugin.Runtime
         private bool _baselineLit;
         private bool _showing, _wasFading;
         private bool? _bookLies;
+        private Dictionary<int, PropState> _placed;
         private double _nextShow, _watchedAt;
         private readonly Dictionary<int, KeyValuePair<FollowerManager.SpawnedFollower, int>> _copies =
             new Dictionary<int, KeyValuePair<FollowerManager.SpawnedFollower, int>>();
         private readonly Dictionary<int, CastPose> _sentPoses = new Dictionary<int, CastPose>();
         private readonly Dictionary<int, FollowerManager.SpawnedFollower> _doubles = new Dictionary<int, FollowerManager.SpawnedFollower>();
+        private readonly HashSet<int> _outside = new HashSet<int>();
         private readonly List<CastPose> _poses = new List<CastPose>();
         private readonly List<int> _gone = new List<int>();
 
@@ -489,11 +501,15 @@ namespace GoatOverIP.Plugin.Runtime
             _toast = toast;
             _temple = temple;
             Altar = new AltarWatch(log, write => Send(CeremonyMessage.Altar, write));
+            Effects = new CeremonyEffects(write => Send(CeremonyMessage.Effect, write), () => Running, () => Watching);
+            Things = new CeremonyThings(write => Send(CeremonyMessage.Thing, write), () => Running, () => Watching);
             Sermon = new SermonShow(write => Send(CeremonyMessage.Sermon, write), () => Running, () => Watching);
         }
 
         internal AltarWatch Altar { get; }
         internal SermonShow Sermon { get; }
+        internal CeremonyEffects Effects { get; }
+        internal CeremonyThings Things { get; }
 
         internal bool Owns(int followerId)
         {
@@ -556,11 +572,33 @@ namespace GoatOverIP.Plugin.Runtime
                 case CeremonyMessage.Sermon:
                     Sermon.Receive(r);
                     break;
+                case CeremonyMessage.Effect:
+                    Effects.Receive(r);
+                    break;
+                case CeremonyMessage.Thing:
+                    Things.Receive(r);
+                    break;
                 case CeremonyMessage.Faith:
                 {
-                    float faith = r.ReadSingle();
-                    // To the same place, whether or not the change itself is here already.
-                    if (Watching) FaithBarFake.Play(faith - CultFaithManager.CurrentFaith);
+                    float from = r.ReadSingle(), faith = r.ReadSingle();
+                    if (!Watching) break;
+                    // From the same place to the same place, whether or not the change itself is here already.
+                    FaithFrom = from;
+                    FaithBarFake.Play(faith - CultFaithManager.CurrentFaith);
+                    break;
+                }
+                case CeremonyMessage.Dress:
+                {
+                    int id = r.ReadInt32();
+                    bool hooded = r.ReadBool();
+                    byte[] clothes = r.ReadBytes();
+                    if (!InChurch || Running) break;
+                    _wanted.TryGetValue(id, out CastPose pose);
+                    pose.Id = id;
+                    pose.Hooded = hooded;
+                    pose.Clothes = clothes;
+                    _wanted[id] = pose;
+                    _nextDress = 0;
                     break;
                 }
                 case CeremonyMessage.Lectern:
@@ -572,6 +610,7 @@ namespace GoatOverIP.Plugin.Runtime
 
         internal void Tick()
         {
+            Effects.Tick();
             if (!Connected) return;
             TrackAltar();
             // While the host performs for the client, the client chooses in a menu of their own and the host's follows it.
@@ -589,12 +628,21 @@ namespace GoatOverIP.Plugin.Runtime
             else if (_waitingFor != 0 && Runtime.CutsceneSync.IsMirroring) _waitingSince = Now;
             else if (_waitingFor != 0 && Now - _waitingSince > ReplyTimeout) _waitingFor = 0;
             Show();
+            Things.Tick();
             TickBook();
-            if (_baseline != null || _doubles.Count > 0)
+            if (_baseline != null || _doubles.Count > 0 || Effects.IsAway)
             {
-                if (Watching) _watchedAt = Now;
+                if (Watching)
+                {
+                    _watchedAt = Now;
+                    MoveProps();
+                    KeepDressed();
+                }
                 else if (Now - _watchedAt > 1.0) StopWatching();
             }
+            if (Watching) _undressAt = double.MaxValue;
+            else if (Now > _undressAt) Undress();
+            else if (_undressAt < double.MaxValue) KeepDressed(leaving: true);
         }
 
         // The partner left. Whoever stays must be able to finish or leave the altar.
@@ -611,6 +659,8 @@ namespace GoatOverIP.Plugin.Runtime
             _step = Step.Idle;
             ReceiveHold(new HashSet<int>());
             StopWatching();
+            Undress();
+            _leavingUntil = 0;
             _copies.Clear();
             _sentPoses.Clear();
             _sentHold.Clear();
@@ -637,6 +687,9 @@ namespace GoatOverIP.Plugin.Runtime
             PlayerFarming player = state.GetComponent<PlayerFarming>();
             if (player != null && Runtime.RemotePlayers.IsRemotePlayer(player)) return false;
             if (_altarOpen) return true;
+            // Everything is put back before something new begins, not in the middle of it.
+            StopWatching();
+            Undress();
             if (_waitingFor != 0 || _temple.CheckTempleAltarRequiresPull()) return false;
             _altarOpen = true;
             _alone = !PartnerInChurch;
@@ -738,6 +791,8 @@ namespace GoatOverIP.Plugin.Runtime
                 return;
             }
             _log.Info($"[TEMPLE] Performing {_kind} {_ritual} for the partner.");
+            StopWatching();
+            Undress();
             _step = Step.Menu;
             _altarMenu = null;
             _idleSince = Now;
@@ -1017,23 +1072,29 @@ namespace GoatOverIP.Plugin.Runtime
 
         internal void OnCopySpawned(FollowerManager.SpawnedFollower copy, FollowerInfo source, FollowerLocation location)
         {
-            if (copy != null && location == FollowerLocation.Church && Running) _copies[copy.FollowerFakeInfo.ID] =
+            if (copy == null || !Running) return;
+            if (location == FollowerLocation.Base) _outside.Add(copy.FollowerFakeInfo.ID);
+            if (location == FollowerLocation.Church || location == FollowerLocation.Base) _copies[copy.FollowerFakeInfo.ID] =
                 new KeyValuePair<FollowerManager.SpawnedFollower, int>(copy, source.ID);
         }
 
         internal void OnSound(string path)
         {
-            if (path == null || !Running || path.Contains("menu") || path.Contains("select")) return;
-            if (!path.StartsWith("event:/ritual", StringComparison.Ordinal) && !path.StartsWith("event:/sermon", StringComparison.Ordinal) &&
-                !path.StartsWith("event:/Stings", StringComparison.Ordinal) && !path.StartsWith("event:/hearts_of", StringComparison.Ordinal) &&
-                path != "event:/building/building_bell_ring") return;
+            if (!Running || !CeremonyEffects.Belongs(path)) return;
             Send(CeremonyMessage.Sound, w => w.WriteString(path));
         }
 
         internal void OnFaithBar(float amount)
         {
-            if (Running) Send(CeremonyMessage.Faith, w => w.WriteSingle(CultFaithManager.CurrentFaith + amount));
+            if (Running) Send(CeremonyMessage.Faith, w =>
+            {
+                w.WriteSingle(CultFaithManager.CurrentFaith);
+                w.WriteSingle(CultFaithManager.CurrentFaith + amount);
+            });
         }
+
+        /// <summary>Where the partner's bar begins, until the one here has appeared.</summary>
+        internal static float? FaithFrom { get; set; }
 
         // The game takes the book off the altar for whoever steps up to it, and puts it back at moments of its own.
         private void TickBook()
@@ -1065,12 +1126,24 @@ namespace GoatOverIP.Plugin.Runtime
             if (altar.spriteRenderer.sprite != wanted) altar.spriteRenderer.sprite = wanted;
         }
 
+        // Followers put their clothes on anew when the temple is there again. What was said while it was gone did not reach them.
+        private double _repeatAt = double.MaxValue, _nextDress;
+        internal void OnBackInTemple()
+        {
+            if (Running) _repeatAt = Now + 0.5;
+        }
+
         private void Show()
         {
             if (!Running)
             {
-                if (_showing) SendCastEnd(true);
+                if (_showing)
+                {
+                    SendCastEnd(true);
+                    _leavingUntil = Now + Leaving;
+                }
                 _showing = false;
+                SendClothes();
                 return;
             }
             if (!_showing)
@@ -1081,8 +1154,38 @@ namespace GoatOverIP.Plugin.Runtime
             }
             if (Now < _nextShow) return;
             _nextShow = Now + PropInterval;
+            if (Now > _repeatAt)
+            {
+                _repeatAt = double.MaxValue;
+                _sentPoses.Clear();
+            }
             SendProps();
             SendCast();
+        }
+
+        // Each follower takes the hood off in their own time, and most do so when the ceremony itself is already over.
+        private const double Leaving = 6.0;
+        private double _leavingUntil, _undressAt = double.MaxValue;
+        private void SendClothes()
+        {
+            if (Now > _leavingUntil || Now < _nextShow || !InChurch) return;
+            _nextShow = Now + PropInterval;
+            foreach (Follower body in FollowerManager.FollowersAtLocation(FollowerLocation.Church))
+            {
+                if (body == null || body.Brain?.Info == null || body.Spine == null || body.Spine.Skeleton == null || !_sentPoses.TryGetValue(body.Brain.Info.ID, out CastPose sent)) continue;
+                byte[] clothes = Costumes.Of(body.Spine.Skeleton);
+                bool hooded = body.Outfit != null && body.Outfit.IsHooded;
+                if (clothes == null || sent.Hooded == hooded && CeremonyThings.Same(clothes, sent.Clothes)) continue;
+                sent.Hooded = hooded;
+                sent.Clothes = clothes;
+                _sentPoses[body.Brain.Info.ID] = sent;
+                Send(CeremonyMessage.Dress, w =>
+                {
+                    w.WriteInt32(body.Brain.Info.ID);
+                    w.WriteBool(hooded);
+                    w.WriteBytes(clothes);
+                });
+            }
         }
 
         private bool FindProps()
@@ -1090,26 +1193,44 @@ namespace GoatOverIP.Plugin.Runtime
             ChurchFollowerManager church = ChurchFollowerManager.Instance;
             Interaction_TempleAltar altar = Interaction_TempleAltar.Instance;
             if (church == null || altar == null) return false;
-            if (_church == church && _props != null) return true;
+            if (_church == church && _props != null && Array.TrueForAll(_props, prop => prop.Player == null || prop.Item != null)) return true;
             _church = church;
             _sentProps = null;
             _baseline = null;
+            _placed = null;
+            Interaction_FireDancePit pit = church.FirePit;
             _props = new[]
             {
-                Plain(church.RedLightingVolume), Plain(church.NormalLightingVolume), Plain(church.FeastTable), Plain(church.DrinkTable),
-                Plain(church.FirePit), Animated(church.RitualOverlay), Animated(church.SermonOverlay), Animated(church.SacrificeOverlay),
+                Plain(church.RedLightingVolume), Plain(church.NormalLightingVolume), Moving(church.FeastTable), Moving(church.DrinkTable),
+                Moving(pit), Plain(pit != null ? pit.BonfireOn : null), Plain(pit != null ? pit.BonfireOff : null), Plain(church.RedOverlay), Animated(church.RitualOverlay), Animated(church.SermonOverlay), Animated(church.SacrificeOverlay),
                 Plain(church.FireOverlay), Animated(church.RitualEffect), Animated(church.SermonEffect), Animated(church.PortalEffect),
-                Animated(church.SacrificeTentacles), Plain(church.Light), Plain(church.GodRays), Plain(church.Mushrooms), Plain(church.Goop),
-                Plain(church.Water), Plain(church.FarmMud), Plain(church.Snow), Plain(church.Sparkles), Plain(church.Ring),
-                Animated(altar.PortalEffect), Plain(altar.FrontWall)
+                Animated(church.SacrificeTentacles), Moving(church.Light), Moving(church.GodRays), Moving(church.Mushrooms), Plain(church.Goop),
+                Moving(church.Water), Moving(church.FarmMud), Moving(church.Snow), Moving(church.Sparkles), Moving(church.Ring),
+                Animated(altar.PortalEffect), Plain(altar.FrontWall), Body(lamb: true), Body(lamb: false)
             };
             return true;
         }
 
-        private static Prop Plain(Component item) => new Prop { Item = item != null ? item.gameObject : null };
-        private static Prop Plain(GameObject item) => new Prop { Item = item };
+        private static Prop Plain(Component item) => Plain(item != null ? item.gameObject : null);
+        private static Prop Plain(GameObject item) => item == null ? new Prop() :
+            new Prop { Item = item, Particles = item.GetComponent<ParticleSystem>(), Animator = item.GetComponent<Animator>() };
+        // Some rituals hide both players for a while.
+        private static Prop Body(bool lamb)
+        {
+            foreach (PlayerFarming player in PlayerFarming.players)
+                if (player != null && player.isLamb == lamb && player.Spine != null) return new Prop { Item = player.Spine.gameObject, Player = player };
+            return new Prop();
+        }
+        private static Prop Moving(Component item) => Moving(item != null ? item.gameObject : null);
+        private static Prop Moving(GameObject item)
+        {
+            Prop prop = Plain(item);
+            prop.Moves = item != null;
+            return prop;
+        }
+        // In the temple itself, where a ritual puts them around somebody.
         private static Prop Animated(SkeletonAnimation item) => item == null ? new Prop() :
-            new Prop { Item = item.gameObject, State = () => item.AnimationState, Data = () => item.Skeleton?.Data };
+            new Prop { Item = item.gameObject, Moves = true, State = () => item.AnimationState, Data = () => item.Skeleton?.Data };
         private static Prop Animated(SkeletonGraphic item) => item == null ? new Prop() :
             new Prop { Item = item.gameObject, State = () => item.AnimationState, Data = () => item.Skeleton?.Data };
 
@@ -1120,7 +1241,28 @@ namespace GoatOverIP.Plugin.Runtime
             TrackEntry track = state.Active ? prop.State?.Invoke()?.GetCurrent(0) : null;
             state.Animation = track?.Animation?.Name;
             state.Loop = track != null && track.Loop;
+            state.Emits = state.Active && prop.Particles != null && prop.Particles.isEmitting;
+            if (state.Active && prop.Animator != null && prop.Animator.runtimeAnimatorController != null)
+            {
+                state.Clip = prop.Animator.GetCurrentAnimatorStateInfo(0).fullPathHash;
+                Material goo = TintOf(prop);
+                if (goo != null) state.Tint = goo.GetColor(TintName);
+            }
+            if (prop.Moves)
+            {
+                state.Place = prop.Item.transform.position;
+                state.Scale = prop.Item.transform.localScale;
+            }
             return state;
+        }
+
+        // The name the game gives it.
+        private const string TintName = "_TintCOlor";
+
+        private static Material TintOf(Prop prop)
+        {
+            var surface = prop.Animator != null ? prop.Animator.GetComponentInChildren<MeshRenderer>() : null;
+            return surface != null && surface.material.HasProperty(TintName) ? surface.material : null;
         }
 
         private void SendProps()
@@ -1154,6 +1296,17 @@ namespace GoatOverIP.Plugin.Runtime
                     w.WriteBool(_sentProps[i].Active);
                     w.WriteBool(_sentProps[i].Loop);
                     w.WriteString(_sentProps[i].Animation);
+                    w.WriteBool(_sentProps[i].Emits);
+                    if (_props[i].Animator != null)
+                    {
+                        w.WriteInt32(_sentProps[i].Clip);
+                        Color tint = _sentProps[i].Tint;
+                        EncounterValues.Write(w, new Vector3(tint.r, tint.g, tint.b));
+                        w.WriteSingle(tint.a);
+                    }
+                    if (!_props[i].Moves) continue;
+                    EncounterValues.Write(w, _sentProps[i].Place);
+                    EncounterValues.Write(w, _sentProps[i].Scale);
                 }
             });
         }
@@ -1185,10 +1338,12 @@ namespace GoatOverIP.Plugin.Runtime
             Vector3 position = body.transform.position;
             var pose = new CastPose
             {
-                Id = id, Source = source, Copy = copy,
+                Id = id, Source = source, Copy = copy, Outside = copy && _outside.Contains(id),
+                Plain = body.FollowerWarningIcons != null && !body.FollowerWarningIcons.activeSelf,
                 Facing = body.State.facingAngle, ScaleX = body.Spine.Skeleton.ScaleX,
                 Animation = track?.Animation?.Name, Loop = track != null && track.Loop,
-                Hooded = body.Outfit != null && body.Outfit.IsHooded
+                Face = body.Spine.AnimationState?.GetCurrent(0)?.Animation?.Name, Alpha = body.Spine.Skeleton.A,
+                Hooded = body.Outfit != null && body.Outfit.IsHooded, Clothes = Costumes.Of(body.Spine.Skeleton)
             };
             // Cult followers already walk along through the world state; only copies need their position from here.
             if (copy)
@@ -1197,8 +1352,10 @@ namespace GoatOverIP.Plugin.Runtime
                 pose.Y = position.y;
                 pose.Z = position.z;
             }
-            if (_sentPoses.TryGetValue(id, out CastPose sent) && sent.SameAs(pose)) return;
+            bool known = _sentPoses.TryGetValue(id, out CastPose sent);
+            if (known && sent.SameAs(pose)) return;
             _sentPoses[id] = pose;
+            if (known && CeremonyThings.Same(pose.Clothes, sent.Clothes)) pose.Clothes = null;
             _poses.Add(pose);
         }
 
@@ -1224,7 +1381,9 @@ namespace GoatOverIP.Plugin.Runtime
             float intensity = r.ReadSingle();
             float red = r.ReadSingle();
             int count = r.ReadByte();
-            bool ready = InChurch && !Running && FindProps();
+            // Which of them move is the same on both machines, but only once the temple is known here.
+            if (!FindProps()) return;
+            bool ready = InChurch && !Running;
             Light light = ready ? Interaction_TempleAltar.Instance.RitualLighting : null;
             if (ready)
             {
@@ -1241,9 +1400,44 @@ namespace GoatOverIP.Plugin.Runtime
             for (int i = 0; i < count; i++)
             {
                 int index = r.ReadByte();
-                var state = new PropState { Active = r.ReadBool(), Loop = r.ReadBool(), Animation = r.ReadString() };
-                if (ready && index < _props.Length) Apply(_props[index], state);
+                if (index >= _props.Length) return;
+                Prop prop = _props[index];
+                var state = new PropState { Active = r.ReadBool(), Loop = r.ReadBool(), Animation = r.ReadString(), Emits = r.ReadBool() };
+                if (prop.Animator != null)
+                {
+                    state.Clip = r.ReadInt32();
+                    Vector3 tint = EncounterValues.ReadVector3(r);
+                    state.Tint = new Color(tint.x, tint.y, tint.z, r.ReadSingle());
+                }
+                if (prop.Moves)
+                {
+                    state.Place = EncounterValues.ReadVector3(r);
+                    state.Scale = EncounterValues.ReadVector3(r);
+                }
+                if (!ready) continue;
+                // What was not there appears where it is, and only then moves.
+                bool appears = prop.Item != null && !prop.Item.activeSelf;
+                Apply(prop, state);
+                if (!prop.Moves) continue;
+                if (appears) Place(prop, state, 1f);
+                if (_placed == null) _placed = new Dictionary<int, PropState>();
+                _placed[index] = state;
             }
+        }
+
+        private void MoveProps()
+        {
+            if (_placed == null || _church == null || _church != ChurchFollowerManager.Instance) return;
+            float t = 1f - Mathf.Exp(-14f * Mathf.Min(Time.unscaledDeltaTime, 0.1f));
+            foreach (KeyValuePair<int, PropState> entry in _placed) Place(_props[entry.Key], entry.Value, t);
+        }
+
+        private static void Place(Prop prop, PropState state, float t)
+        {
+            if (prop.Item == null) return;
+            Transform item = prop.Item.transform;
+            if (item.position != state.Place) item.position = Vector3.Lerp(item.position, state.Place, t);
+            if (item.localScale != state.Scale) item.localScale = Vector3.Lerp(item.localScale, state.Scale, t);
         }
 
         private void SetLight(Light light, bool lit, float intensity, float red)
@@ -1259,7 +1453,22 @@ namespace GoatOverIP.Plugin.Runtime
         private static void Apply(Prop prop, PropState state)
         {
             if (prop.Item == null) return;
-            if (prop.Item.activeSelf != state.Active) prop.Item.SetActive(state.Active);
+            if (prop.Item.activeSelf != state.Active)
+            {
+                prop.Item.SetActive(state.Active);
+                if (prop.Player != null) prop.Player.SetCoopIndicatorVisibility(state.Active);
+            }
+            if (state.Active && prop.Particles != null && prop.Particles.isEmitting != state.Emits)
+            {
+                if (state.Emits) prop.Particles.Play();
+                else prop.Particles.Stop();
+            }
+            if (state.Active && prop.Animator != null && state.Clip != 0)
+            {
+                if (prop.Animator.GetCurrentAnimatorStateInfo(0).fullPathHash != state.Clip) prop.Animator.Play(state.Clip, 0, 0f);
+                Material goo = TintOf(prop);
+                if (goo != null) goo.SetColor(TintName, state.Tint);
+            }
             if (!state.Active || string.IsNullOrEmpty(state.Animation) || prop.State == null) return;
             Spine.AnimationState animation = prop.State();
             if (animation == null || animation.GetCurrent(0)?.Animation?.Name == state.Animation ||
@@ -1271,24 +1480,53 @@ namespace GoatOverIP.Plugin.Runtime
         {
             if (!InChurch || Running) return;
             _watchedAt = Now;
+            if ((pose.Clothes == null || pose.Clothes.Length == 0) && _wanted.TryGetValue(pose.Id, out CastPose before)) pose.Clothes = before.Clothes;
+            _wanted[pose.Id] = pose;
             Follower body = pose.Copy ? FindDouble(pose) : FollowerManager.FindFollowerByID(pose.Id);
             if (body == null || body.Spine == null || body.State == null) return;
             if (pose.Copy) body.transform.position = new Vector3(pose.X, pose.Y, pose.Z);
             body.State.facingAngle = body.State.LookAngle = pose.Facing;
             body.Spine.Skeleton.ScaleX = pose.ScaleX;
-            SetHood(body, pose.Hooded);
+            Costumes.Dress(body, pose);
+            if (pose.Copy && body.Spine.Skeleton.A != pose.Alpha) body.Spine.Skeleton.A = pose.Alpha;
+            // It stays like this until the follower goes back to the camp, where they get another body.
+            if (body.FollowerWarningIcons != null && body.FollowerWarningIcons.activeSelf == pose.Plain)
+            {
+                if (pose.Plain) body.HideAllFollowerIcons();
+                else body.ShowAllFollowerIcons(excludeLoyaltyBar: true);
+            }
+            if (!string.IsNullOrEmpty(pose.Face) && body.Spine.AnimationState != null && body.Spine.AnimationState.GetCurrent(0)?.Animation?.Name != pose.Face &&
+                body.Spine.Skeleton.Data.FindAnimation(pose.Face) != null) body.Spine.AnimationState.SetAnimation(0, pose.Face, true);
             if (string.IsNullOrEmpty(pose.Animation) || body.Spine.AnimationState == null ||
                 body.Spine.AnimationState.GetCurrent(1)?.Animation?.Name == pose.Animation ||
                 body.Spine.Skeleton.Data.FindAnimation(pose.Animation) == null) return;
             body.SetBodyAnimation(pose.Animation, pose.Loop);
         }
 
-        // The hood goes on in the middle of an animation, in a routine of whoever performs.
-        private static void SetHood(Follower body, bool hooded)
+        // The game here dresses followers as well, whenever it reads something new about them.
+        private readonly Dictionary<int, CastPose> _wanted = new Dictionary<int, CastPose>();
+        private void KeepDressed(bool leaving = false)
         {
-            if (body.Outfit == null || body.Brain?.Info == null || body.Outfit.IsHooded == hooded) return;
-            body.OverridingOutfit = hooded;
-            body.Outfit.SetOutfit(body.Spine, body.Brain.Info.Outfit, body.Brain.Info.Necklace, hooded, Thought.None, FollowerHatType.None, setData: false);
+            if (Now < _nextDress || Effects.IsAway) return;
+            _nextDress = Now + 0.2;
+            foreach (CastPose pose in _wanted.Values)
+            {
+                Follower body = pose.Copy ? _doubles.TryGetValue(pose.Id, out FollowerManager.SpawnedFollower copy) ? copy.Follower : null : FollowerManager.FindFollowerByID(pose.Id);
+                // Back in the camp they wear what the cult says.
+                if (leaving && (body == null || !FollowerManager.FollowersAtLocation(FollowerLocation.Church).Contains(body))) continue;
+                if (body != null && body.Spine != null && body.Spine.Skeleton != null) Costumes.Dress(body, pose);
+            }
+        }
+
+        private void Undress()
+        {
+            foreach (CastPose pose in _wanted.Values)
+            {
+                Follower body = pose.Copy ? null : FollowerManager.FindFollowerByID(pose.Id);
+                if (body != null && body.Outfit != null && body.Spine != null) Costumes.Undress(body);
+            }
+            _wanted.Clear();
+            _undressAt = double.MaxValue;
         }
 
         private Follower FindDouble(CastPose pose)
@@ -1297,7 +1535,8 @@ namespace GoatOverIP.Plugin.Runtime
             FollowerInfo source = FollowerInfo.GetInfoByID(pose.Source, includeDead: true);
             if (source == null) return null;
             using (Runtime.CultState.Quiet())
-                known = FollowerManager.SpawnCopyFollower(source, new Vector3(pose.X, pose.Y, pose.Z), ChurchFollowerManager.Instance.transform, FollowerLocation.Church);
+                known = FollowerManager.SpawnCopyFollower(source, new Vector3(pose.X, pose.Y, pose.Z), pose.Outside ? null : ChurchFollowerManager.Instance.transform,
+                    pose.Outside ? FollowerLocation.Base : FollowerLocation.Church);
             _doubles[pose.Id] = known;
             return known.Follower;
         }
@@ -1313,12 +1552,18 @@ namespace GoatOverIP.Plugin.Runtime
         {
             foreach (int id in new List<int>(_doubles.Keys)) RemoveDouble(id);
             Sermon.Stop();
-            if (_baseline != null && !_session.IsHost)
-                foreach (Follower body in Follower.Followers)
-                    if (body != null && body.Outfit != null && body.Outfit.IsHooded) SetHood(body, false);
+            Effects.Stop();
+            Things.Stop();
+            _placed = null;
+            // The partner goes on telling what those wear who are still here.
+            if (_wanted.Count > 0 && _undressAt == double.MaxValue) _undressAt = Now + Leaving;
             if (_baseline != null && _church != null && _church == ChurchFollowerManager.Instance && Interaction_TempleAltar.Instance != null)
             {
-                for (int i = 0; i < _props.Length; i++) Apply(_props[i], _baseline[i]);
+                for (int i = 0; i < _props.Length; i++)
+                {
+                    Apply(_props[i], _baseline[i]);
+                    if (_props[i].Moves) Place(_props[i], _baseline[i], 1f);
+                }
                 SetLight(Interaction_TempleAltar.Instance.RitualLighting, _baselineLit, _baselineLight, _baselineRed);
             }
             _baseline = null;

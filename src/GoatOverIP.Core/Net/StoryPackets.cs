@@ -159,7 +159,10 @@ namespace GoatOverIP.Core.Net
         Altar = 11,    // whoever stands at the altar -> partner: its menu, for them to look at
         Sermon = 12,   // runner -> partner: the orbs, numbers and bar of a sermon
         Faith = 13,    // runner -> partner: the bar that shows what a ceremony did for the faith
-        Lectern = 14   // whoever stands at the altar -> partner: whether the book lies on it
+        Lectern = 14,  // whoever stands at the altar -> partner: whether the book lies on it
+        Effect = 15,   // runner -> partner: smoke, shakes, music and sounds that go on
+        Thing = 16,    // runner -> partner: something the ritual has created
+        Dress = 17     // runner -> partner: what a follower wears on the way out
     }
 
     public enum CeremonyKind : byte { Sermon = 1, Ritual = 2, Doctrine = 3, CrystalDoctrine = 4 }
@@ -226,11 +229,17 @@ namespace GoatOverIP.Core.Net
     public struct CastPose
     {
         public int Id, Source;
-        public bool Copy, Loop, Hooded;
-        public float X, Y, Z, Facing, ScaleX;
-        public string Animation;
+        // Outside: a copy that dances in the camp instead of the temple.
+        // Plain: without the bubbles, marks and bars that hang over a follower otherwise.
+        public bool Copy, Loop, Hooded, Outside, Plain;
+        public float X, Y, Z, Facing, ScaleX, Alpha;
+        // What the body does, and the face.
+        public string Animation, Face;
+        // What the game was asked to dress them in. Empty: still the same.
+        public byte[] Clothes;
 
-        public bool SameAs(CastPose other) => Copy == other.Copy && Loop == other.Loop && Hooded == other.Hooded && Animation == other.Animation &&
+        // Clothes are a new array whenever somebody is dressed.
+        public bool SameAs(CastPose other) => Face == other.Face && Plain == other.Plain && ReferenceEquals(Clothes, other.Clothes) && Near(Alpha, other.Alpha, 0.02f) && Copy == other.Copy && Loop == other.Loop && Hooded == other.Hooded && Animation == other.Animation &&
             Near(X, other.X, 0.02f) && Near(Y, other.Y, 0.02f) && Near(Z, other.Z, 0.02f) &&
             Near(Facing, other.Facing, 2f) && Near(ScaleX, other.ScaleX, 0.01f);
 
@@ -243,12 +252,17 @@ namespace GoatOverIP.Core.Net
             w.WriteBool(Copy);
             w.WriteBool(Loop);
             w.WriteBool(Hooded);
+            w.WriteBool(Outside);
+            w.WriteBool(Plain);
             w.WriteSingle(X);
             w.WriteSingle(Y);
             w.WriteSingle(Z);
             w.WriteSingle(Facing);
             w.WriteSingle(ScaleX);
             w.WriteString(Animation);
+            w.WriteString(Face);
+            w.WriteBytes(Clothes);
+            w.WriteSingle(Alpha);
         }
 
         public static CastPose Read(NetReader r) => new CastPose
@@ -258,12 +272,17 @@ namespace GoatOverIP.Core.Net
             Copy = r.ReadBool(),
             Loop = r.ReadBool(),
             Hooded = r.ReadBool(),
+            Outside = r.ReadBool(),
+            Plain = r.ReadBool(),
             X = r.ReadSingle(),
             Y = r.ReadSingle(),
             Z = r.ReadSingle(),
             Facing = r.ReadSingle(),
             ScaleX = r.ReadSingle(),
-            Animation = r.ReadString()
+            Animation = r.ReadString(),
+            Face = r.ReadString(),
+            Clothes = r.ReadBytes(),
+            Alpha = r.ReadSingle()
         };
     }
 
