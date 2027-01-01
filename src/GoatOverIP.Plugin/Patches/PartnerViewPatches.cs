@@ -47,6 +47,30 @@ namespace GoatOverIP.Plugin.Patches
         [HarmonyPostfix, HarmonyPatch(typeof(HUD_Manager), nameof(HUD_Manager.ClearFightingTarget))]
         private static void FightOver() => Views?.OnFight(null);
 
+        [HarmonyPostfix, HarmonyPatch(typeof(HUD_Manager), nameof(HUD_Manager.SetLightningTarget))]
+        private static void LightningNears(SeasonsManager.LightningTarget target) => Views?.OnLightning(target);
+
+        [HarmonyPostfix, HarmonyPatch(typeof(HUD_Manager), nameof(HUD_Manager.ClearLightningTarget))]
+        private static void LightningOver() => Views?.OnLightning(null);
+
+        [HarmonyTranspiler, HarmonyPatch(typeof(HUD_Manager), "LateUpdate")]
+        private static IEnumerable<CodeInstruction> Pointers(IEnumerable<CodeInstruction> code)
+        {
+            MethodInfo item = AccessTools.PropertyGetter(typeof(List<PlayerFarming>), "Item");
+            int found = 0;
+            foreach (CodeInstruction line in code)
+            {
+                if (line.Calls(item))
+                {
+                    found++;
+                    line.opcode = System.Reflection.Emit.OpCodes.Call;
+                    line.operand = AccessTools.Method(typeof(PartnerViews), nameof(PartnerViews.Nearby));
+                }
+                yield return line;
+            }
+            if (found == 0) throw new System.MissingMethodException("HUD_Manager.LateUpdate no longer looks at the first player");
+        }
+
         [HarmonyPostfix, HarmonyPatch(typeof(Interaction_MysticShop), "OnEnable")]
         private static void MysticShop(Interaction_MysticShop __instance) => Views?.Watch(__instance);
 

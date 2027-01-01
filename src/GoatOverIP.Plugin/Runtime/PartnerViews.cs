@@ -13,7 +13,7 @@ namespace GoatOverIP.Plugin.Runtime
     // Things the game shows only on the machine they happen on, although both players would see them on a shared screen.
     public sealed class PartnerViews
     {
-        private enum Message : byte { Fight = 1, FightOver, MysticLight, Line, Found, Orb }
+        private enum Message : byte { Fight = 1, FightOver, MysticLight, Line, Found, Orb, Lightning, LightningOver }
 
         private const float LineInterval = 1f / 15f, LineSilence = 1f, FoundPatience = 30f;
         private static readonly FieldInfo Hooks = AccessTools.Field(typeof(Interaction_Fishing), "fishingHooks");
@@ -78,6 +78,19 @@ namespace GoatOverIP.Plugin.Runtime
                     _fight = null;
                     HUD_Manager.Instance?.ClearFightingTarget();
                     break;
+                case Message.Lightning:
+                    int follower = r.ReadInt32();
+                    Vector3 ground = EncounterValues.ReadVector3(r);
+                    if (_runtime.Session.IsHost) return;
+                    _struck = follower;
+                    _lightning = ground;
+                    _lightningShownOn = null;
+                    break;
+                case Message.LightningOver:
+                    if (_runtime.Session.IsHost) return;
+                    _lightning = null;
+                    HUD_Manager.Instance?.ClearLightningTarget();
+                    break;
                 case Message.MysticLight:
                     ShowLight(r.ReadByte());
                     break;
@@ -106,6 +119,12 @@ namespace GoatOverIP.Plugin.Runtime
                 _fightShownOn = HUD_Manager.Instance;
                 _fightShownOn.SetFightingTarget(new HUD_Manager.FightingTarget(_fight.Value));
             }
+            if (!_runtime.Session.IsHost && _lightning.HasValue && HUD_Manager.Instance != null && _lightningShownOn != HUD_Manager.Instance)
+            {
+                _lightningShownOn = HUD_Manager.Instance;
+                Follower struck = _struck >= 0 ? FollowerManager.FindFollowerByID(_struck) : null;
+                _lightningShownOn.SetLightningTarget(struck != null ? new SeasonsManager.LightningTarget(struck) : new SeasonsManager.LightningTarget(_lightning.Value));
+            }
             TickLight();
             TickLine();
             TickFound();
@@ -114,6 +133,7 @@ namespace GoatOverIP.Plugin.Runtime
         public void Resync()
         {
             if (_runtime.Session.IsHost && _fight.HasValue) SendFight();
+            if (_runtime.Session.IsHost && _lightning.HasValue) SendLightning();
             _light = 0;
         }
 
@@ -128,8 +148,8 @@ namespace GoatOverIP.Plugin.Runtime
         {
             ShowLight(0);
             ShowLine(false, default);
-            if (!_runtime.Session.IsHost) _fight = null;
-            _fightShownOn = null;
+            if (!_runtime.Session.IsHost) _fight = _lightning = null;
+            _fightShownOn = _lightningShownOn = null;
             _casting = false;
             LeaveScene();
         }
@@ -147,6 +167,43 @@ namespace GoatOverIP.Plugin.Runtime
         }
 
         private void SendFight() => Send(Message.Fight, w => EncounterValues.Write(w, _fight.Value));
+
+        // ---------------- LIGHTNING IS ABOUT TO STRIKE ----------------
+
+        private Vector3? _lightning;
+        private int _struck = -1;
+        private HUD_Manager _lightningShownOn;
+
+        /// <summary>For the trial.</summary>
+        internal Vector3? Lightning => _lightning;
+
+        // The weather is the host's as well.
+        internal void OnLightning(SeasonsManager.LightningTarget target)
+        {
+            if (_runtime.Session.IsClient) return;
+            bool had = _lightning.HasValue;
+            _struck = target?.FollowerID ?? -1;
+            // The game lifts the place a little each time it is asked for.
+            _lightning = target == null ? (Vector3?)null : target.Position - new Vector3(0f, 0f, target.IsDynamic ? -1.5f : -2f);
+            if (target != null) SendLightning();
+            else if (had) Send(Message.LightningOver);
+        }
+
+        private void SendLightning() => Send(Message.Lightning, w =>
+        {
+            w.WriteInt32(_struck);
+            EncounterValues.Write(w, _lightning.Value);
+        });
+
+        // ---------------- WHAT LIES OUTSIDE OF THE SCREEN ----------------
+
+        /// <summary>The pointers leave once the first player is near, who is the Lamb on every machine. Here it is whoever sits at it.</summary>
+        internal static PlayerFarming Nearby(List<PlayerFarming> players, int index)
+        {
+            MultiplayerRuntime runtime = Plugin.Runtime;
+            PlayerFarming local = runtime?.Session?.IsActive == true ? runtime.RemotePlayers?.LocalPlayer : null;
+            return index == 0 && local != null ? local : players[index];
+        }
 
         // ---------------- THE MYSTIC SELLER ----------------
 
