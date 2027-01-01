@@ -125,7 +125,7 @@ namespace GoatOverIP.Core.Net
     }
 
     [Flags]
-    public enum FollowerViewFlags : byte
+    public enum FollowerViewFlags : ushort
     {
         None = 0,
         InteractionEnabled = 1,
@@ -136,7 +136,10 @@ namespace GoatOverIP.Core.Net
         Fighting = 32,
         // Which way a follower who stands still is turned. Neither while no body is there to tell.
         FacesLeft = 64,
-        FacesRight = 128
+        FacesRight = 128,
+        // The bubbles over them. Neither while no body is there to tell.
+        IconsShown = 256,
+        IconsHidden = 512
     }
 
     // What a host follower is doing, as far as a player who walks up to them can tell.
@@ -166,7 +169,7 @@ namespace GoatOverIP.Core.Net
             w.WriteInt32(OtherId);
             w.WriteInt32(Number);
             w.WriteString(Text);
-            w.WriteByte((byte)Flags);
+            w.WriteUInt16((ushort)Flags);
         }
 
         public static FollowerView ReadFrom(NetReader r) => new FollowerView
@@ -178,7 +181,7 @@ namespace GoatOverIP.Core.Net
             OtherId = r.ReadInt32(),
             Number = r.ReadInt32(),
             Text = r.ReadString(),
-            Flags = (FollowerViewFlags)r.ReadByte()
+            Flags = (FollowerViewFlags)r.ReadUInt16()
         };
     }
 

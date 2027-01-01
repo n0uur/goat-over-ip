@@ -398,6 +398,7 @@ namespace GoatOverIP.Plugin.Runtime
                 foreach (int id in new List<int>(_talks)) EndTalk(id);
             }
 
+            TurnWalkers();
             if (Host)
             {
                 EndOvertakenHolds();
@@ -425,7 +426,12 @@ namespace GoatOverIP.Plugin.Runtime
             if (now >= _nextRoster)
             {
                 _nextRoster = now + RosterInterval;
-                if (!Host) ReconcileBodies();
+                if (!Host)
+                {
+                    ReconcileBodies();
+                    foreach (KeyValuePair<int, FollowerView> view in _shownViews) ShowIcons(FindBody(view.Key), view.Value);
+                    RefreshWarnings();
+                }
                 RefreshQuestIcons();
             }
         }
@@ -1144,6 +1150,7 @@ namespace GoatOverIP.Plugin.Runtime
             if (brain == null) return;
 
             if (fields.Overlaps(StateFields) && !DrivesLocally(info.ID)) brain.CheckChangeState();
+            if (fields.Overlaps(AilmentFields)) ShowAilments(brain);
             // The host's follower reacts to what the partner's player did to them.
             if (Host && fields.Contains(nameof(FollowerInfo.CursedState))) brain.CheckChangeTask();
             if (body == null || body.Spine == null || !fields.Overlaps(LookFields)) return;
@@ -1154,6 +1161,48 @@ namespace GoatOverIP.Plugin.Runtime
             body.SetEmotionAnimation();
             if (info.DLCPets != null)
                 for (int i = body.DLCFollowerPets.Count; i < info.DLCPets.Count; i++) body.CreatePet(info.DLCPets[i], body.transform.position);
+        }
+
+        // At the top of the screen: who is hurt, ill, hungry and so on. The game counts them when it happens, which is not here.
+        private static readonly HashSet<string> AilmentFields = new HashSet<string>
+        {
+            nameof(FollowerInfo.CursedState), "_injured", "_illness", "_starvation", "_exhaustion", "_drunk", "_freezing"
+        };
+        private static readonly string[] Ailments =
+        {
+            "StarvingFollowerData", "SickFollowerData", "ExhaustedFollowerData", "DrunkFollowerData", "DissentingFollowerData", "InjuredFollowerData", "FreezingFollowerData"
+        };
+
+        // Client: the bubbles over the followers look at how somebody is only when the game says that it changed, which it does not say here.
+        private static readonly Dictionary<Type, MethodInfo> Warnings = new Dictionary<Type, MethodInfo>();
+        private static void RefreshWarnings()
+        {
+            foreach (Follower body in Follower.Followers)
+            {
+                if (body == null || body.Brain?.Info == null || body.Brain.Stats == null || body.FollowerWarningIcons == null || !body.FollowerWarningIcons.activeInHierarchy) continue;
+                foreach (MonoBehaviour part in body.FollowerWarningIcons.GetComponentsInChildren<MonoBehaviour>(true))
+                {
+                    if (part == null) continue;
+                    Type type = part.GetType();
+                    if (!Warnings.TryGetValue(type, out MethodInfo look))
+                        Warnings[type] = look = type.Name.StartsWith("Follower", StringComparison.Ordinal) && type.Name.EndsWith("Warning", StringComparison.Ordinal)
+                            ? AccessTools.Method(type, "ToggleWarning", new[] { typeof(int), typeof(FollowerStatState), typeof(FollowerStatState) }) : null;
+                    look?.Invoke(part, new object[] { body.Brain.Info.ID, default(FollowerStatState), default(FollowerStatState) });
+                }
+            }
+        }
+
+        private void ShowAilments(FollowerBrain brain)
+        {
+            UIDynamicNotificationCenter icons = UIDynamicNotificationCenter.Instance;
+            if (icons == null) return;
+            foreach (string ailment in Ailments)
+            {
+                object who = AccessTools.Field(typeof(UIDynamicNotificationCenter), ailment).GetValue(null);
+                if (who == null) return; // It counts everybody when it starts.
+                AccessTools.Method(who.GetType(), "UpdateFollowers").Invoke(who, null);
+            }
+            AccessTools.Method(typeof(UIDynamicNotificationCenter), "CheckNewBrain").Invoke(icons, new object[] { brain });
         }
 
         // Every location keeps its own list, and natively destroyed bodies may linger in it.
@@ -1541,8 +1590,51 @@ namespace GoatOverIP.Plugin.Runtime
                 if (facing == FollowerViewFlags.None || DrivesLocally(shown.Key)) continue;
                 Follower body = FindBody(shown.Key);
                 if (body == null || !body.isActiveAndEnabled || body.Spine?.Skeleton == null || IsWalking(body)) continue;
-                body.Spine.Skeleton.ScaleX = facing == FollowerViewFlags.FacesRight ? -1f : 1f;
+                Face(body, right: facing == FollowerViewFlags.FacesRight);
             }
+        }
+
+        // Turns the follower and not only the picture of them: the game draws everybody the way they face, and remembers it.
+        private static void Face(Follower body, bool right)
+        {
+            SimpleSpineAnimator animator = body.SimpleAnimator;
+            int side = right ? -1 : 1;
+            if (animator != null && animator.AutomaticallySetFacing && body.State != null)
+            {
+                int Side(float angle) => (angle > 90f && angle < 270f ? 1 : -1) * (animator.ReverseFacing ? -1 : 1);
+                if (Side(body.State.facingAngle) != side)
+                {
+                    // As much up or down as before, but to the other side.
+                    float other = Mathf.Repeat(180f - body.State.facingAngle, 360f);
+                    body.State.facingAngle = Side(other) == side ? other : Side(0f) == side ? 0f : 180f;
+                }
+                animator.Dir = side;
+            }
+            // Some of the game's own tasks turn only the picture.
+            if (body.Spine.Skeleton.ScaleX * side < 0f) body.Spine.Skeleton.ScaleX = side;
+        }
+
+        // A ceremony is copied as it looks, and the game itself sometimes turns only the picture of somebody. It turns them again only when
+        // the way it remembers changes, so whoever then walks off that way would do so backwards.
+        private void TurnWalkers()
+        {
+            if (_runtime.CutsceneSync.IsPlaying) return;
+            foreach (Follower body in Follower.Followers)
+            {
+                if (body == null || !body.isActiveAndEnabled || body.Spine?.Skeleton == null || !IsWalking(body)) continue;
+                SimpleSpineAnimator animator = body.SimpleAnimator;
+                if (animator != null && animator.AutomaticallySetFacing && animator.Dir != 0 && animator.Dir * body.Spine.Skeleton.ScaleX < 0f) body.Spine.Skeleton.ScaleX = animator.Dir;
+            }
+        }
+
+        // Ceremonies and talks hide the bubbles, and it is the host's game that shows them again afterwards.
+        private void ShowIcons(Follower body, in FollowerView view)
+        {
+            if (body == null || body.FollowerWarningIcons == null || (view.Flags & (FollowerViewFlags.IconsShown | FollowerViewFlags.IconsHidden)) == 0) return;
+            bool shown = (view.Flags & FollowerViewFlags.IconsShown) != 0;
+            if (body.FollowerWarningIcons.activeSelf == shown || DrivesLocally(view.FollowerId) || _runtime.CutsceneSync.IsPlaying) return;
+            if (shown) body.ShowAllFollowerIcons(excludeLoyaltyBar: true);
+            else body.HideAllFollowerIcons();
         }
 
         private void ShowView(FollowerBrain brain, FollowerView view, float now)
@@ -1571,6 +1663,7 @@ namespace GoatOverIP.Plugin.Runtime
 
             Follower body = FindBody(id);
             if (body == null) return;
+            ShowIcons(body, view);
             interaction_FollowerInteraction interaction = body.Interaction_FollowerInteraction;
             if (interaction != null)
             {
@@ -1734,7 +1827,7 @@ namespace GoatOverIP.Plugin.Runtime
                 var target = new Vector3(pose.X, pose.Y, pose.Z);
                 body.transform.position = Vector3.Distance(body.transform.position, target) > 5f ? target
                     : Vector3.Lerp(body.transform.position, target, t);
-                body.Spine.Skeleton.ScaleX = pose.FacesRight ? -1f : 1f;
+                Face(body, right: pose.FacesRight);
                 TrackEntry track = body.Spine.AnimationState?.GetCurrent(1);
                 if (!string.IsNullOrEmpty(pose.Animation) && track?.Animation?.Name != pose.Animation &&
                     body.Spine.Skeleton.Data.FindAnimation(pose.Animation) != null)
@@ -1764,6 +1857,8 @@ namespace GoatOverIP.Plugin.Runtime
                 view.Flags |= body == null || body.Spine?.Skeleton == null ? FollowerViewFlags.None
                     : IsWalking(body) ? sent.Flags & Facing
                     : body.Spine.Skeleton.ScaleX < 0f ? FollowerViewFlags.FacesRight : FollowerViewFlags.FacesLeft;
+                if (body != null && body.FollowerWarningIcons != null)
+                    view.Flags |= body.FollowerWarningIcons.activeSelf ? FollowerViewFlags.IconsShown : FollowerViewFlags.IconsHidden;
                 if (known && sent.Equals(view)) continue;
                 _sentViews[info.ID] = view;
                 _changedViews.Add(view);
